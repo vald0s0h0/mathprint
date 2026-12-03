@@ -197,7 +197,13 @@ class Student(Base):
     dyslexic: Mapped[bool] = mapped_column(Boolean, default=False)
     # Pseudonyme technique : seule identité transmise aux API externes (RM-010)
     llm_pseudonym: Mapped[str] = mapped_column(String, unique=True)
+    # Faux une fois l'élève parti : il disparaît des listes et des prochains
+    # sujets, mais ses copies et son suivi restent (services.roster).
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Mouvements en cours d'année, datés par le professeur : NULL = présent
+    # depuis la création de la classe / toujours présent.
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    left_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     level_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     # Il y avait ici une « trame » d'exercices écrite par le LLM à la fin de
     # chaque correction. Elle a été supprimée : au moment où elle était écrite,
@@ -352,8 +358,43 @@ class ExerciseCompetency(Base):
 
 # -------------------------------------------------- évaluations, copies, documents
 
+class Sujet(Base):
+    """Le CONTENU d'un sujet, séparé de ses passations (décision 2 de
+    docs/idees/forge-sujets-decisions.md) : plan, réglages, exercices écrits.
+    Un `Assessment` est la passation d'un sujet par une classe (`sujet_id`)."""
+    __tablename__ = "sujets"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
+    title: Mapped[str] = mapped_column(String, default="")
+    # flash | varie | probleme | remediation | examen
+    kind: Mapped[str] = mapped_column(String, default="varie")
+    subject_id: Mapped[str] = mapped_column(String, default="math")
+    framework_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    grade_level: Mapped[str] = mapped_column(String, default="")
+    program_id: Mapped[str] = mapped_column(String, default="fr")
+    # réglages de l'assistant : pages, note, modes, différenciation, guides, anti-triche…
+    settings_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    competency_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+    # consigne libre : jamais publiée (décision 68)
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    # plan par niveau : [{"key", "label", "levels": [lo, hi], "items": [...]}]
+    plan_json: Mapped[list] = mapped_column(JSON, default=list)
+    # draft | queued | writing | paused | ready | published | failed
+    status: Mapped[str] = mapped_column(String, default="draft")
+    progress_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    usage_json: Mapped[list] = mapped_column(JSON, default=list)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    class_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+    group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # sujet repris d'un autre (sujet prêt, décision 2) : aucun appel à l'IA
+    source_sujet_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Assessment(Base):
     __tablename__ = "assessments"
+    sujet_id: Mapped[str | None] = mapped_column(String, nullable=True)
     subject_id: Mapped[str] = mapped_column(String, default="math")
     teacher_profile_id: Mapped[str | None] = mapped_column(String, nullable=True)
     framework_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -377,6 +418,9 @@ class Assessment(Base):
     # common | common_variants | individual
     blueprint_json: Mapped[dict] = mapped_column(JSON, default=dict)
     # {"competency_ids": [...]} choisi à l'étape Exercices de l'assistant
+    # Bilan de classe pour le professeur, rédigé par la commande vague à la demande
+    # (menu du lot) : {"pending": True} puis {"paragraphs": [...], "engine": ...}.
+    class_appreciation_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Base de scoring choisie à l'étape Contexte : 5, 10 ou 20 points pour le
     # sujet entier (§ barème). Les entraînements sont scorés mais leur note
     # n'est pas imprimée sur la copie.

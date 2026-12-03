@@ -7,7 +7,12 @@ depuis le Mac, sur abonnement.
                 réponses pseudonymisées de la classe, par paquets ; puis le
                 diagnostic des réponses fausses imprévues (services.diagnostic) :
                 l'erreur type de chacune, sans toucher à sa note ;
-    apprecier : la phrase de synthèse des copies finalisées qui l'attendent.
+    apprecier : la phrase de synthèse des copies finalisées qui l'attendent ; puis,
+                pour les appréciations demandées par le professeur depuis le menu
+                du lot : la liste des erreurs du devoir (une fois par devoir,
+                services.fiche), les appréciations de chaque copie (fiche imprimée,
+                ou lettre manuscrite), et enfin le bilan du professeur de chaque
+                devoir dont toutes les copies sont écrites (services.bilan_prof).
 
 La vague tient en trois temps, qui se séparent pour relever aussi la file du NAS
 (services.vague_distante) : `exporter_*` (côté base : paquets JSON, prompt déjà
@@ -33,7 +38,8 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Assessment, Copy, CopyResult, GradingDecision, ScanBatch, Student
-from . import appreciation, cli_llm, diagnostic, forgetting, llm_grader, microcorrection, refine
+from . import (appreciation, bilan_prof, cli_llm, diagnostic, fiche, forgetting, llm_grader,
+               microcorrection, refine)
 
 # budget annoncé au moteur : 2 lignes ≈ 100 caractères, 4 lignes ≈ 200. La
 # mesure qui fait foi reste celle de la bande imprimée (microcorrection._fits).
@@ -58,6 +64,10 @@ class Bilan:
     echecs: int = 0             # paquets en échec, restés en attente
     messages_refuses: int = 0   # micro-corrections refusées : la carte reprend la main
     syntheses: int = 0
+    appreciations: int = 0      # appréciations détaillées écrites (verso)
+    refusees: int = 0           # appréciations refusées à la validation, restées en attente
+    bilans: int = 0             # bilans de classe écrits
+    listes: int = 0             # listes des erreurs d'un devoir écrites (services.fiche)
     arret: str = ""             # vague arrêtée (moteur absent, fenêtre d'usage épuisée)
     lignes: list[str] = field(default_factory=list)
 
@@ -69,13 +79,68 @@ class Bilan:
             out.append(f"Micro-corrections refusées : {self.messages_refuses}")
         if self.syntheses:
             out.append(f"Synthèses rédigées : {self.syntheses}")
+        if self.appreciations or self.refusees:
+            out.append(f"Appréciations rédigées : {self.appreciations}"
+                       + (f", refusées (à refaire) : {self.refusees}" if self.refusees else ""))
+        if self.bilans:
+            out.append(f"Bilans de classe rédigés : {self.bilans}")
         if self.arret:
             out.append(f"Vague arrêtée : {self.arret}")
         return "\n".join(out)
 
 
+# Paquets rédigés par le moteur des appréciations (settings.appreciation_engine et
+# appreciation_effort, réglés sur la machine qui appelle le moteur : le Mac).
+REDACTION = ("apprecier_detail", "bilan_classe", "erreurs_lot")
+
+
+def redacteur(paquet: dict | None, moteur: str = "") -> str:
+    """Le moteur qui rédige ce paquet : celui des appréciations, ou celui de secours
+    pour un paquet de textes déjà refusés plusieurs fois (`secours`)."""
+    if (paquet or {}).get("secours") and settings.appreciation_secours_engine:
+        return settings.appreciation_secours_engine
+    return settings.appreciation_engine or moteur
+
+
+def _row_key(value) -> str:
+    """Identifiant d'une fiche tel que le rédacteur l'a rendu : « C1 », « c 1 » ou 1
+    valent « c1 »."""
+    key = re.sub(r"\s+", "", str(value or "")).lower()
+    return f"c{key}" if key.isdigit() else key
+
+
+def _row_paragraphs(row: dict | None):
+    """Les paragraphes d'une fiche rendue. Le rédacteur écrit parfois « paragraphs »
+    ou un seul « texte » au lieu de « paragraphes » : même contenu, accepté."""
+    if not isinstance(row, dict):
+        return None
+    for key in ("paragraphes", "paragraphs"):
+        if isinstance(row.get(key), list):
+            return row[key]
+    for key in ("texte", "text", "appreciation", "appréciation"):
+        if isinstance(row.get(key), str) and row[key].strip():
+            return [p for p in re.split(r"\n\s*\n|\n", row[key]) if p.strip()]
+    return None
+
+
+def _refus(data: dict) -> int:
+    try:
+        return int((data or {}).get("detail_refus") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _asker(moteur: str, ask: Ask | None) -> Ask:
-    return ask or (lambda system, text: cli_llm.ask(moteur, system, text))
+    if ask:
+        return ask
+
+    def call(system: str, text: str, paquet: dict | None = None):
+        if (paquet or {}).get("type") in REDACTION:
+            return cli_llm.ask(redacteur(paquet, moteur), system, text,
+                               effort=settings.appreciation_effort or "")
+        return cli_llm.ask(moteur, system, text)
+    call.par_paquet = True
+    return call
 
 
 # ------------------------------------------------------------------ corriger
@@ -340,13 +405,17 @@ def importer_diagnostiquer(db: Session, paquet: dict, raw, *, moteur: str,
 
 def demander(paquet: dict, call: Ask):
     """Le moteur sur un paquet exporté : aucune base. Lève CliError."""
+    if getattr(call, "par_paquet", False):
+        return call(paquet["system"], paquet["text"], paquet)
     return call(paquet["system"], paquet["text"])
 
 
 def importer_paquet(db: Session, paquet: dict, raw, *, moteur: str = "haiku",
                     log: Callable[[str], None] = print, bilan: Bilan | None = None) -> Bilan:
     bilan = bilan or Bilan()
-    fn = {"apprecier": importer_apprecier, "diagnostiquer": importer_diagnostiquer}.get(
+    fn = {"apprecier": importer_apprecier, "diagnostiquer": importer_diagnostiquer,
+          "apprecier_detail": importer_detail, "bilan_classe": importer_bilan_classe,
+          "erreurs_lot": importer_erreurs_lot}.get(
         paquet.get("type"), importer_corriger)
     fn(db, paquet, raw, moteur=moteur, log=log, bilan=bilan)
     return bilan
@@ -509,10 +578,360 @@ def apprecier(db: Session, *, moteur: str = "haiku", devoir: str | None = None,
               log: Callable[[str], None] = print, bilan: Bilan | None = None) -> Bilan:
     bilan = bilan or Bilan()
     paquets = exporter_apprecier(db, devoir=devoir, classe=classe)
-    log(f"{sum(len(p['copies']) for p in paquets)} synthèse(s) d'appréciation en attente, "
+    if paquets:
+        log(f"{sum(len(p['copies']) for p in paquets)} synthèse(s) d'appréciation en attente, "
+            f"{len(paquets)} paquet(s).")
+        executer(db, paquets, moteur=moteur, essai=essai, ask=ask, log=log, bilan=bilan)
+    if bilan.arret:
+        return bilan
+    paquets = exporter_erreurs_lot(db, devoir=devoir, classe=classe)
+    if paquets:
+        log(f"{len(paquets)} liste(s) des erreurs du devoir à rédiger.")
+        executer(db, paquets, moteur=moteur, essai=essai, ask=ask, log=log, bilan=bilan)
+    if bilan.arret:
+        return bilan
+    paquets = exporter_detail(db, devoir=devoir, classe=classe)
+    log(f"{sum(len(p['copies']) for p in paquets)} appréciation(s) détaillée(s) en attente, "
         f"{len(paquets)} paquet(s).")
     executer(db, paquets, moteur=moteur, essai=essai, ask=ask, log=log, bilan=bilan)
+    if bilan.arret:
+        return bilan
+    paquets = exporter_bilan_classe(db, devoir=devoir, classe=classe)
+    if paquets:
+        log(f"{len(paquets)} bilan(s) de classe à rédiger.")
+        executer(db, paquets, moteur=moteur, essai=essai, ask=ask, log=log, bilan=bilan)
     return bilan
+
+
+# ------------------------------------------------- appréciation détaillée (verso)
+
+_DETAIL = (
+    "\n\nTu reçois plusieurs fiches dans {\"copies\":[...]}. Rends "
+    "{\"appreciations\":[{\"id\":str,\"paragraphes\":[str]}]}, une entrée par fiche reçue."
+)
+DETAIL_BATCH = 6
+
+
+def _student_names(student: Student | None) -> list[str]:
+    return [w for w in re.split(r"\W+", (student.name if student else "") or "") if len(w) >= 3]
+
+
+def detail_waiting(db: Session, *, devoir: str | None = None,
+                   classe: str | None = None) -> list[Copy]:
+    q = db.query(Copy).filter(Copy.status == "finalized", Copy.appreciation_json.isnot(None))
+    if devoir:
+        q = q.filter(Copy.assessment_id == devoir)
+    if classe:
+        q = q.join(Assessment, Copy.assessment_id == Assessment.id).filter(
+            Assessment.class_id == classe)
+    return [c for c in q.order_by(Copy.assessment_id, Copy.id).all()
+            if (c.appreciation_json or {}).get("detail_pending")]
+
+
+def exporter_detail(db: Session, *, devoir: str | None = None,
+                    classe: str | None = None) -> list[dict]:
+    """Paquets de fiches d'un même devoir. La fiche voyage avec le paquet : l'import
+    valide les formules contre elle, même quand il a lieu sur le NAS."""
+    copies = detail_waiting(db, devoir=devoir, classe=classe)
+    by_assessment: dict[str, list[Copy]] = {}
+    for c in copies:
+        by_assessment.setdefault(c.assessment_id, []).append(c)
+    out = []
+    from . import appreciation_job
+    for assessment_id, group in by_assessment.items():
+        assessment = db.get(Assessment, assessment_id)
+        manuscrit = appreciation_job.options_of(assessment)["manuscrit"]
+        # les copies refusées plusieurs fois partent seules au moteur de secours
+        limit = max(1, settings.appreciation_secours_after)
+        normal = [c for c in group if _refus(c.appreciation_json) < limit]
+        rescue = [c for c in group if _refus(c.appreciation_json) >= limit]
+        packs = ([(normal[i:i + DETAIL_BATCH], False) for i in range(0, len(normal), DETAIL_BATCH)]
+                 + [(rescue[i:i + DETAIL_BATCH], True) for i in range(0, len(rescue), DETAIL_BATCH)])
+        if not manuscrit:
+            # fiche imprimée : la liste des erreurs du devoir d'abord (exporter_erreurs_lot)
+            lot = fiche.lot_errors(db, assessment)
+            if lot is None:
+                continue
+            for pack, secours in packs:
+                keys = {f"c{j + 1}": c for j, c in enumerate(pack)}
+                facts, layouts = {}, {}
+                for k, c in keys.items():
+                    facts[k], layouts[k] = fiche.copy_facts(db, c, assessment, lot)
+                payload = {"copies": [{"id": k, **f} for k, f in facts.items()]}
+                out.append({"id": _pid("apprecier_detail", sorted(c.id for c in pack)),
+                            "type": "apprecier_detail", "format": fiche.FICHE_FORMAT,
+                            "devoir": assessment_id, "secours": secours, "manuscrit": False,
+                            "titre": (f"{len(pack)} appréciation(s), devoir {assessment_id}"
+                                      + (" (moteur de secours)" if secours else "")),
+                            "system": fiche.SYSTEM,
+                            "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                            "copies": {k: c.id for k, c in keys.items()},
+                            "faits": {k: json.dumps(f, ensure_ascii=False) for k, f in facts.items()},
+                            "mises_en_page": layouts, "lot": lot, "devoir_titre": assessment.title or ""})
+            continue
+        for pack, secours in packs:
+            keys = {f"c{j + 1}": c for j, c in enumerate(pack)}
+            facts = {k: appreciation.detail_facts(db, c, assessment) for k, c in keys.items()}
+            payload = {"copies": [{"id": k, **f} for k, f in facts.items()]}
+            out.append({"id": _pid("apprecier_detail", sorted(c.id for c in pack)),
+                        "type": "apprecier_detail", "devoir": assessment_id, "secours": secours,
+                        "titre": (f"{len(pack)} appréciation(s), devoir {assessment_id}"
+                                  + (" (moteur de secours)" if secours else "")),
+                        "system": appreciation.system_detail(manuscrit) + _DETAIL,
+                        "manuscrit": manuscrit,
+                        "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                        "copies": {k: c.id for k, c in keys.items()},
+                        "faits": {k: json.dumps(f, ensure_ascii=False) for k, f in facts.items()}})
+    return out
+
+
+def _publish_appreciations(db: Session, assessment_ids: set[str],
+                           log: Callable[[str], None]) -> None:
+    """Rend les PDF d'appréciations (versos, feuilles, bilan) sans toucher à
+    l'overlay : ses marques n'ont pas changé, un lot déjà imprimé le reste."""
+    from . import handwritten, overlay_queue
+    for assessment_id in assessment_ids:
+        assessment = db.get(Assessment, assessment_id)
+        batch = overlay_queue.overlay_batch(db, assessment_id)
+        if assessment is None or batch is None:
+            continue
+        try:
+            from .pipeline import _copies_in_scan_order
+            handwritten.publish(db, assessment, _copies_in_scan_order(db, batch, assessment_id))
+        except Exception as e:      # jamais bloquant : le prochain rendu d'overlay les refera
+            log(f"  appréciations non rendues en PDF ({type(e).__name__}: {e})")
+
+
+def importer_detail(db: Session, paquet: dict, raw, *, moteur: str,
+                    log: Callable[[str], None], bilan: Bilan) -> None:
+    head = paquet.get("titre") or paquet.get("id")
+    ids = paquet.get("copies")
+    if not isinstance(ids, dict) or not ids:
+        bilan.echecs += 1
+        log(f"{head} : paquet illisible")
+        return
+    waiting = {c.id: c for c in db.query(Copy).filter(
+        Copy.id.in_([str(v) for v in ids.values()]), Copy.status == "finalized",
+        Copy.appreciation_json.isnot(None)).all()
+        if (c.appreciation_json or {}).get("detail_pending")}
+    keys = {str(k): waiting[str(v)] for k, v in ids.items() if str(v) in waiting}
+    if not keys:
+        log(f"{head} : déjà traité")
+        return
+    is_fiche = paquet.get("format") == fiche.FICHE_FORMAT
+    listed = (raw.get("copies") or raw.get("appreciations")) if isinstance(raw, dict) else None
+    rows = {_row_key(r.get("id")): r for r in listed or [] if isinstance(r, dict)}
+    faits = paquet.get("faits") or {}
+    touched: set[str] = set()
+    for key, copy in keys.items():
+        row = rows.get(_row_key(key))
+        manuscrit = paquet.get("manuscrit", True) is not False
+        names = _student_names(db.get(Student, copy.student_id))
+        detail = None
+        if is_fiche:
+            paragraphs, reason = None, ""
+            try:
+                facts = json.loads(str(faits.get(key) or "{}"))
+            except ValueError:
+                facts = {}
+            layout = (paquet.get("mises_en_page") or {}).get(key) or {}
+            texts, reason = fiche.check_copy(row, facts, layout, names=names)
+            if texts is not None:
+                built = fiche.build(facts, layout, texts, paquet.get("lot") or [],
+                                    str(paquet.get("devoir_titre") or ""))
+                if not fiche.fits(built):
+                    reason = "fiche trop longue pour la page"
+                else:
+                    paragraphs = fiche.paragraphs_of(built)
+                    detail = {"format": fiche.FICHE_FORMAT, "fiche": built}
+        else:
+            paragraphs, reason = appreciation.check_paragraphs(
+                _row_paragraphs(row), facts_text=str(faits.get(key) or ""), names=names,
+                manuscrit=manuscrit)
+        if paragraphs is None:
+            if row is None:
+                reason = "fiche oubliée par le rédacteur"
+            elif not is_fiche and _row_paragraphs(row) is None:
+                reason = f"fiche sans texte (champs rendus : {', '.join(sorted(map(str, row))) or 'aucun'})"
+            bilan.refusees += 1
+            data = dict(copy.appreciation_json or {})
+            # compté : au-delà de appreciation_secours_after, le moteur de secours la reprend
+            data["detail_refus"] = _refus(data) + 1
+            data["detail_motif"] = reason
+            copy.appreciation_json = data
+            log(f"  {key} refusée ({reason}), reste en attente")
+            continue
+        data = dict(copy.appreciation_json or {})
+        data.pop("detail_pending", None)
+        data.pop("detail_refus", None)
+        data.pop("detail_motif", None)
+        data["detail"] = {**(detail or {}), "paragraphs": paragraphs, "manuscrit": manuscrit,
+                          "engine": redacteur(paquet, moteur)}
+        copy.appreciation_json = data
+        touched.add(copy.assessment_id)
+        bilan.appreciations += 1
+    db.commit()
+    _publish_appreciations(db, touched, log)
+    bilan.paquets += 1
+    log(f"{head} : écrit")
+
+
+def lot_waiting(db: Session, *, devoir: str | None = None,
+                classe: str | None = None) -> list[Assessment]:
+    """Devoirs dont la liste des erreurs manque : des fiches imprimées ou le bilan du
+    professeur l'attendent."""
+    from . import appreciation_job
+    ids = {c.assessment_id for c in detail_waiting(db, devoir=devoir, classe=classe)}
+    q = db.query(Assessment).filter(Assessment.class_appreciation_json.isnot(None))
+    if devoir:
+        q = q.filter(Assessment.id == devoir)
+    if classe:
+        q = q.filter(Assessment.class_id == classe)
+    ids |= {a.id for a in q.all() if (a.class_appreciation_json or {}).get("pending")}
+    out = []
+    for assessment_id in sorted(ids):
+        a = db.get(Assessment, assessment_id)
+        if a is None or isinstance((a.class_appreciation_json or {}).get("erreurs_lot"), list):
+            continue
+        options = appreciation_job.options_of(a)
+        fiches = any(c.assessment_id == a.id for c in detail_waiting(db, devoir=a.id)) and not options["manuscrit"]
+        if fiches or ((a.class_appreciation_json or {}).get("pending") and options["compte_rendu"]):
+            out.append(a)
+    return out
+
+
+def exporter_erreurs_lot(db: Session, *, devoir: str | None = None,
+                         classe: str | None = None) -> list[dict]:
+    """Un paquet par devoir : titre et règle, en langage simple, des erreurs types que le
+    devoir permet d'observer (services.fiche). Un devoir qui n'en permet aucune n'en a
+    pas besoin (liste vide, sans rédacteur)."""
+    out = []
+    for a in lot_waiting(db, devoir=devoir, classe=classe):
+        copies = db.query(Copy).filter_by(assessment_id=a.id, status="finalized").all()
+        ranking = fiche.lot_ranking(db, copies)
+        if not ranking:
+            continue
+        subject = getattr(a, "subject_id", None) or "math"
+        secours = _refus({"detail_refus": (a.class_appreciation_json or {}).get("lot_refus")}) \
+            >= max(1, settings.appreciation_secours_after)
+        text = json.dumps(fiche.lot_payload(ranking, subject), ensure_ascii=False, separators=(",", ":"))
+        out.append({"id": _pid("erreurs_lot", [a.id]), "type": "erreurs_lot", "devoir": a.id,
+                    "secours": secours, "ranking": [list(r) for r in ranking],
+                    "titre": f"erreurs du devoir, devoir {a.id}" + (" (moteur de secours)" if secours else ""),
+                    "system": fiche.SYSTEM_LOT, "text": text})
+    return out
+
+
+def importer_erreurs_lot(db: Session, paquet: dict, raw, *, moteur: str,
+                         log: Callable[[str], None], bilan: Bilan) -> None:
+    head = paquet.get("titre") or paquet.get("id")
+    a = db.get(Assessment, str(paquet.get("devoir") or ""))
+    if a is None or isinstance((a.class_appreciation_json or {}).get("erreurs_lot"), list):
+        log(f"{head} : déjà traité")
+        return
+    ranking = [(str(code), int(n)) for code, n in paquet.get("ranking") or []]
+    lot, reason = fiche.check_lot(raw, ranking)
+    state = dict(a.class_appreciation_json or {})
+    if lot is None:
+        bilan.refusees += 1
+        state["lot_refus"] = _refus({"detail_refus": state.get("lot_refus")}) + 1
+        a.class_appreciation_json = state
+        db.commit()
+        log(f"{head} : refusée ({reason}), reste en attente")
+        return
+    state.pop("lot_refus", None)
+    state["erreurs_lot"] = lot
+    a.class_appreciation_json = state
+    db.commit()
+    bilan.listes += 1
+    bilan.paquets += 1
+    log(f"{head} : écrit")
+
+
+def bilan_waiting(db: Session, *, devoir: str | None = None,
+                  classe: str | None = None) -> list[Assessment]:
+    """Devoirs dont le bilan est demandé et dont plus aucune copie n'attend."""
+    q = db.query(Assessment).filter(Assessment.class_appreciation_json.isnot(None))
+    if devoir:
+        q = q.filter(Assessment.id == devoir)
+    if classe:
+        q = q.filter(Assessment.class_id == classe)
+    out = []
+    for a in q.all():
+        if not (a.class_appreciation_json or {}).get("pending"):
+            continue
+        if detail_waiting(db, devoir=a.id):
+            continue
+        out.append(a)
+    return out
+
+
+def exporter_bilan_classe(db: Session, *, devoir: str | None = None,
+                          classe: str | None = None) -> list[dict]:
+    out = []
+    for a in bilan_waiting(db, devoir=devoir, classe=classe):
+        copies = db.query(Copy).filter_by(assessment_id=a.id, status="finalized").all()
+        if not copies:
+            continue
+        lot = fiche.lot_errors(db, a, copies)
+        if lot is None:
+            continue            # la liste des erreurs du devoir attend le rédacteur
+        facts, rendu = bilan_prof.facts(db, a, copies, lot)
+        text = json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
+        secours = _refus({"detail_refus": (a.class_appreciation_json or {}).get("refus")}) \
+            >= max(1, settings.appreciation_secours_after)
+        out.append({"id": _pid("bilan_classe", [a.id]), "type": "bilan_classe", "devoir": a.id,
+                    "format": bilan_prof.KIND, "secours": secours, "rendu": rendu, "lot": lot,
+                    "titre": f"compte rendu, devoir {a.id}" + (" (moteur de secours)" if secours else ""),
+                    "system": bilan_prof.SYSTEM, "text": text, "faits": text})
+    return out
+
+
+def importer_bilan_classe(db: Session, paquet: dict, raw, *, moteur: str,
+                          log: Callable[[str], None], bilan: Bilan) -> None:
+    head = paquet.get("titre") or paquet.get("id")
+    a = db.get(Assessment, str(paquet.get("devoir") or ""))
+    if a is None or not (a.class_appreciation_json or {}).get("pending"):
+        log(f"{head} : déjà traité")
+        return
+    new = paquet.get("format") == bilan_prof.KIND
+    cartes = paquet.get("cartes") or {}
+    if new:
+        try:
+            facts = json.loads(str(paquet.get("faits") or "{}"))
+        except ValueError:
+            facts = {}
+        texts, reason = bilan_prof.check(raw, facts)
+        paragraphs = None
+        if texts is not None:
+            state_bilan = {"textes": texts, "rendu": paquet.get("rendu") or {}, "lot": paquet.get("lot") or []}
+            paragraphs = bilan_prof.paragraphs_of(state_bilan) or [texts["introduction"]]
+    else:                       # paquet exporté par une version précédente
+        from . import compte_rendu
+        paragraphs, reason = compte_rendu.check(
+            raw.get("paragraphes") if isinstance(raw, dict) else None, cartes=cartes)
+    if paragraphs is None:
+        bilan.refusees += 1
+        state = dict(a.class_appreciation_json or {})
+        state["refus"] = _refus({"detail_refus": state.get("refus")}) + 1
+        state["motif"] = reason
+        a.class_appreciation_json = state
+        db.commit()
+        log(f"{head} : refusé ({reason}), reste en attente")
+        return
+    keep = {k: v for k, v in (a.class_appreciation_json or {}).items()
+            if k in ("verso", "options", "feuilles_seules", "erreurs_lot")}
+    if new:
+        a.class_appreciation_json = {**keep, "paragraphs": paragraphs, "kind": bilan_prof.KIND,
+                                     "bilan": state_bilan, "engine": redacteur(paquet, moteur)}
+    else:
+        a.class_appreciation_json = {**keep, "paragraphs": paragraphs, "cartes": cartes,
+                                     "kind": "compte_rendu", "engine": redacteur(paquet, moteur)}
+    db.commit()
+    _publish_appreciations(db, {a.id}, log)
+    bilan.bilans += 1
+    bilan.paquets += 1
+    log(f"{head} : écrit")
 
 
 def exporter(db: Session, taches: list[str], *, devoir: str | None = None,
@@ -524,6 +943,13 @@ def exporter(db: Session, taches: list[str], *, devoir: str | None = None,
         out += exporter_diagnostiquer(db, devoir=devoir, classe=classe)
     if "apprecier" in taches or "tout" in taches:
         out += exporter_apprecier(db, devoir=devoir, classe=classe)
+        # les fiches attendent la liste des erreurs de leur devoir : la vague distante
+        # repasse pour elles (vague_distante.run)
+        out += exporter_erreurs_lot(db, devoir=devoir, classe=classe)
+        out += exporter_detail(db, devoir=devoir, classe=classe)
+        # les bilans attendent que toutes les copies du devoir soient écrites :
+        # la vague distante repasse une seconde fois pour eux (vague_distante.run)
+        out += exporter_bilan_classe(db, devoir=devoir, classe=classe)
     return out
 
 

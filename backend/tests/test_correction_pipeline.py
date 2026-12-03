@@ -417,6 +417,119 @@ def test_ocriser_rewrites_student_answer_before_any_grading(mock_db):
     assert mock_db.query(ManualReview).count() == 0
 
 
+@pytest.mark.parametrize(("expected_pairs", "score", "reason"), [
+    ([[0, 0], [0, 1], [1, 1]], 3.0, "matching_match"),
+    ([[0, 0], [1, 1]], 1.5, "matching_overlinked"),
+])
+def test_ocriser_grades_validated_matching_with_shared_points(mock_db, expected_pairs, score, reason):
+    from app.models import GradingDecision, ManualReview, OcrAttempt
+
+    assessment, student, item, zone = _seed_structured_item(
+        mock_db, response_type="matching",
+        expected={"type": "matching", "pairs": expected_pairs},
+        grading_json={"comparator": "matching", "max_score": len(expected_pairs),
+                      "left": ["A", "B"], "right": ["C", "D"]},
+        meta_json={})
+    initial_pairs = [[0, 0], [0, 1]]
+    mock_db.add(OcrAttempt(zone_id=zone.id, provider="cv_local",
+                           raw_json={"pairs": initial_pairs}, confidence=0.5))
+    pipeline._decide_and_store(
+        mock_db, item=item, zone=zone, student=student, ocr_text="", conf=0.5,
+        selected=None, corr_id="ocriser", selected_pairs=initial_pairs, defer_grading=True)
+    batch = ScanBatch(assessment_id=assessment.id, status="ocr_review_pending")
+    mock_db.add(batch)
+    mock_db.commit()
+
+    [row] = scans_router.list_ocr_items(batch.id, mock_db)
+    assert row["selected_pairs"] == initial_pairs
+    corrected_pairs = [[0, 0], [0, 1], [1, 1]]
+    body = scans_router.OcrReadingIn(selected_pairs=corrected_pairs)
+    assert scans_router.update_ocr_reading(row["response_id"], body, mock_db, None)["remaining"] == 0
+    [saved] = scans_router.list_ocr_items(batch.id, mock_db)
+    assert saved["selected_pairs"] == corrected_pairs
+
+    pipeline.grade_stored_responses(mock_db, batch)
+    decision = mock_db.query(GradingDecision).one()
+    assert decision.status == "auto"
+    assert decision.score == score
+    assert decision.reason_code == reason
+    assert mock_db.query(ManualReview).count() == 0
+
+
+def test_ocriser_unreadable_written_answer_counts_as_wrong_and_present(mock_db, tmp_path, monkeypatch):
+    from app.models import CopyResult, GradingDecision, ManualReview, OcrAttempt
+
+    monkeypatch.setattr(cfg, "data_dir", tmp_path)
+
+    assessment, student, item, zone = _seed_structured_item(
+        mock_db, response_type="short_text",
+        expected={"type": "integer", "value": 5},
+        grading_json={"comparator": "numeric", "max_score": 2},
+        meta_json={})
+    mock_db.get(Copy, item.copy_id).status = "read"
+    mock_db.add(OcrAttempt(zone_id=zone.id, provider="mathpix", text="5", confidence=0.4))
+    pipeline._decide_and_store(
+        mock_db, item=item, zone=zone, student=student, ocr_text="5", conf=0.4,
+        selected=None, corr_id="ocriser", defer_grading=True)
+    batch = ScanBatch(assessment_id=assessment.id, status="ocr_review_pending")
+    mock_db.add(batch)
+    mock_db.commit()
+
+    [row] = scans_router.list_ocr_items(batch.id, mock_db)
+    body = scans_router.OcrReadingIn(unreadable=True)
+    assert scans_router.update_ocr_reading(row["response_id"], body, mock_db, None)["remaining"] == 0
+    [saved] = scans_router.list_ocr_items(batch.id, mock_db)
+    assert saved["ocr_unreadable"] == ["zone"]
+    assert saved["ocr_text"] == ""
+    assert mock_db.query(GradingDecision).count() == 0
+
+    pipeline.grade_stored_responses(mock_db, batch)
+    decision = mock_db.query(GradingDecision).one()
+    assert (decision.score, decision.max_score) == (0, 2)
+    assert decision.status == "validated"
+    assert decision.reason_code == "teacher_ocr_unreadable"
+    assert mock_db.get(Copy, item.copy_id).status == "finalized"
+    result = mock_db.query(CopyResult).filter_by(copy_id=item.copy_id).one()
+    assert result.points_earned == 0 and result.points_total > 0
+    assert mock_db.query(ManualReview).count() == 0
+
+
+def test_ocriser_unreadable_table_cell_can_be_replaced_and_other_cells_keep_credit(mock_db):
+    from app.models import GradingDecision, ManualReview, OcrAttempt
+
+    cells = [[{"type": "integer", "value": 5}, {"type": "text", "value": "A", "input": "single_choice"},
+              {"type": "integer", "value": 8}]]
+    assessment, student, item, zone = _seed_structured_item(
+        mock_db, response_type="table_fill",
+        expected={"type": "table", "cells": cells},
+        grading_json={"comparator": "table_cells", "max_score": 3, "cells": cells},
+        meta_json={"cells": [[{}, {}, {}]]})
+    mock_db.add(OcrAttempt(zone_id=zone.id, provider="mathpix", confidence=0.4,
+                           raw_json={"cells": ["5", "?", "8"], "cell_confidences": [0.4, 0.4, 1.0]}))
+    pipeline._decide_and_store(
+        mock_db, item=item, zone=zone, student=student, ocr_text="", conf=0.4,
+        selected=None, corr_id="ocriser", cell_texts=["5", "?", "8"], defer_grading=True)
+    batch = ScanBatch(assessment_id=assessment.id, status="ocr_review_pending")
+    mock_db.add(batch)
+    mock_db.commit()
+
+    [row] = scans_router.list_ocr_items(batch.id, mock_db)
+    resp_id = row["response_id"]
+    for index, remaining in [(0, 1), (1, 0)]:
+        body = scans_router.OcrReadingIn(unreadable=True, cell_index=index)
+        assert scans_router.update_ocr_reading(resp_id, body, mock_db, None)["remaining"] == remaining
+    scans_router.update_ocr_reading(resp_id, scans_router.OcrReadingIn(text="5", cell_index=0), mock_db, None)
+    [saved] = scans_router.list_ocr_items(batch.id, mock_db)
+    assert saved["ocr_unreadable"] == [1]
+    assert [cell["ocr_text"] for cell in saved["cells"]] == ["5", "", "8"]
+
+    pipeline.grade_stored_responses(mock_db, batch)
+    decision = mock_db.query(GradingDecision).one()
+    assert (decision.score, decision.max_score) == (2, 3)
+    assert decision.status == "auto"
+    assert mock_db.query(ManualReview).count() == 0
+
+
 def test_ocr_confidence_threshold_is_persisted(mock_db):
     from app.routers.misc import SettingIn, get_system_settings, set_system_setting
     from app.services.runtime_settings import (

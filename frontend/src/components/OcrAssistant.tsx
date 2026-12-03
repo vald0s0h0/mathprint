@@ -19,13 +19,16 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { Check, ChevronLeft, ChevronRight, PencilLine } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent } from 'react'
 import { api, getToken } from '../api'
 import MathText, { MathAnswer } from './MathText'
 
 export type OcrOption = { surface: string; text: string; engines: string[] }
 type OcrCell = { index: number; label: string; ocr_text?: string; ocr_options?: OcrOption[] }
 type Box4 = { index: number; row?: number | null; col?: number | null; x: number; y: number; w: number; h: number }
+type MatchDot = { index: number; x: number; y: number }
+type MatchPoint = MatchDot & { side: 'left' | 'right' }
 export type OcrItem = {
   response_id: string; student: string; student_order: number
   group_key: string; group_label: string; response_type: string
@@ -33,20 +36,21 @@ export type OcrItem = {
   ocr_audit?: boolean; ocr_options?: OcrOption[]
   ocr_text?: string | null
   ocr_pending?: boolean; ocr_touched?: (number | 'zone')[]
+  ocr_unreadable?: (number | 'zone')[]
   selected_choices: number[]; selected_pairs: number[][]
   cells: OcrCell[]
   ocr_controls?: {
     kind: 'text' | 'boxes' | 'matching'
     boxes?: Box4[]
-    left?: { index: number; x: number; y: number }[]
-    right?: { index: number; x: number; y: number }[]
+    left?: MatchDot[]
+    right?: MatchDot[]
   }
 }
 export type OcrBatchRef = { id: string; assessment_title: string; ocr_threshold: number; query: string }
 
 type Unit = { key: string; respId: string; cellIndex: number | null }
 type Done = {
-  text?: string; choices?: number[]; pairs?: number[][]
+  text?: string; choices?: number[]; pairs?: number[][]; unreadable?: boolean
   status: 'saving' | 'saved' | 'error'
 }
 
@@ -101,7 +105,9 @@ function doneFromServer(items: OcrItem[], units: Unit[]): Record<string, Done> {
   for (const u of units) {
     const it = by.get(u.respId)!
     const touched = it.ocr_touched ?? []
-    if (u.cellIndex != null) {
+    if (it.ocr_unreadable?.includes(u.cellIndex ?? 'zone')) {
+      out[u.key] = { unreadable: true, status: 'saved' }
+    } else if (u.cellIndex != null) {
       if (touched.includes(u.cellIndex))
         out[u.key] = { text: it.cells[u.cellIndex]?.ocr_text ?? '', status: 'saved' }
     } else if (touched.length) {
@@ -203,24 +209,125 @@ function scanUrl(u: Unit) {
   return `/api/scans/responses/${u.respId}/scan${u.cellIndex != null ? `?cell=${u.cellIndex}` : ''}`
 }
 
+function MatchingControls({ left, right, pairs, onAdd, onRemove }: {
+  left: MatchDot[]; right: MatchDot[]; pairs: number[][]
+  onAdd: (l: number, r: number) => void; onRemove: (l: number, r: number) => void
+}) {
+  const overlay = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null)
+  const [start, setStart] = useState<MatchPoint | null>(null)
+  const [preview, setPreview] = useState<{ from: MatchPoint; x: number; y: number } | null>(null)
+  const points: MatchPoint[] = [
+    ...left.map((dot) => ({ ...dot, side: 'left' as const })),
+    ...right.map((dot) => ({ ...dot, side: 'right' as const })),
+  ]
+  const pct = (n: number) => `${n * 100}%`
+
+  function connect(from: MatchPoint, to: MatchPoint) {
+    if (from.side === to.side) return
+    if (from.side === 'left') onAdd(from.index, to.index)
+    else onAdd(to.index, from.index)
+    setStart(null)
+  }
+
+  function selectPoint(point: MatchPoint) {
+    if (start && start.side !== point.side) connect(start, point)
+    else setStart(start?.side === point.side && start.index === point.index ? null : point)
+  }
+
+  function beginDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || drag.current) return
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLButtonElement>, from: MatchPoint) {
+    const gesture = drag.current
+    if (!gesture || gesture.id !== event.pointerId || !overlay.current) return
+    gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= 4
+    if (!gesture.moved) return
+    const rect = overlay.current.getBoundingClientRect()
+    setPreview({ from, x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height })
+  }
+
+  function cancelDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (drag.current?.id !== event.pointerId) return
+    drag.current = null
+    setPreview(null)
+  }
+
+  function finishDrag(event: ReactPointerEvent<HTMLButtonElement>, from: MatchPoint) {
+    const gesture = drag.current
+    if (!gesture || gesture.id !== event.pointerId) return
+    cancelDrag(event)
+    // La capture maintient l'événement sur le point de départ : viser le point sous le pointeur.
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>('[data-match-point]')
+    if (!target || !overlay.current?.contains(target)) return
+    const to = points[Number(target.dataset.matchPoint)]
+    if (from.side !== to.side) connect(from, to)
+    else if (target === event.currentTarget && !gesture.moved
+      && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 4) selectPoint(from)
+  }
+
+  const active = preview?.from ?? start
+  return (
+    <div ref={overlay} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+      <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible' }}>
+        {pairs.map(([l, r]) => {
+          const a = left.find((p) => p.index === l), b = right.find((p) => p.index === r)
+          if (!a || !b) return null
+          return (
+            <line key={`${l}:${r}`} x1={pct(a.x)} y1={pct(a.y)} x2={pct(b.x)} y2={pct(b.y)}
+              stroke="#fd7e14" strokeWidth="10" strokeOpacity="0.55" strokeLinecap="round"
+              role="button" tabIndex={0} aria-label={`Supprimer la liaison entre les points gauche ${l + 1} et droit ${r + 1}`}
+              style={{ pointerEvents: 'stroke', cursor: 'pointer' }} onClick={() => onRemove(l, r)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                event.stopPropagation()
+                onRemove(l, r)
+              }} />
+          )
+        })}
+        {preview && <line x1={pct(preview.from.x)} y1={pct(preview.from.y)} x2={pct(preview.x)} y2={pct(preview.y)}
+          stroke="#fd7e14" strokeWidth="3" strokeDasharray="5 4" pointerEvents="none" aria-hidden="true" />}
+      </svg>
+      {points.map((p, i) => {
+        const selected = active?.side === p.side && active.index === p.index
+        return (
+          <button type="button" key={`${p.side}:${p.index}`} data-match-point={i}
+            onPointerDown={beginDrag} onPointerMove={(event) => moveDrag(event, p)}
+            onPointerUp={(event) => finishDrag(event, p)}
+            onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}
+            onClick={(event) => { if (event.detail === 0) selectPoint(p) }}
+            aria-label={`Point ${p.side === 'left' ? 'gauche' : 'droit'} ${p.index + 1}`} aria-pressed={selected}
+            style={{ position: 'absolute', left: pct(p.x), top: pct(p.y),
+              transform: 'translate(-50%, -50%)', width: 18, height: 18, borderRadius: '50%',
+              cursor: 'crosshair', padding: 0, border: '3px solid #fd7e14', touchAction: 'none', pointerEvents: 'auto',
+              background: selected ? 'rgba(253, 126, 20, 0.5)' : 'transparent' }} />
+        )
+      })}
+    </div>
+  )
+}
+
 /** Scan de la case, avec les cases à cocher / points de liaison cliquables. */
-function ScanView({ url, item, choices, pairs, matchStart, onChoice, onMatchPoint }: {
+function ScanView({ url, item, choices, pairs, onChoice, onAddPair, onRemovePair }: {
   url: string | null | undefined; item: OcrItem; choices: number[]; pairs: number[][]
-  matchStart: number | null; onChoice: (b: Box4) => void; onMatchPoint: (side: 'left' | 'right', i: number) => void
+  onChoice: (b: Box4) => void; onAddPair: (l: number, r: number) => void; onRemovePair: (l: number, r: number) => void
 }) {
   if (url === null) return <Text size="sm" c="dimmed" p="md">Scan indisponible pour cette case.</Text>
   if (!url) return <Text size="sm" c="dimmed" p="md">Chargement du scan…</Text>
   const controls = item.ocr_controls
   const grid = item.response_type === 'checkbox_grid'
   const chosen = (b: Box4) => grid && b.row != null && b.col != null ? choices[b.row] === b.col : choices.includes(b.index)
-  const left = controls?.left ?? [], right = controls?.right ?? []
-  const point = (side: 'left' | 'right', i: number) => (side === 'left' ? left : right).find((p) => p.index === i)
   // écriture seule (pas de coches à cliquer) : la case est agrandie à la largeur du
   // panneau, une case de tableau minuscule devient lisible d'un coup d'œil
   const zoom = !controls || controls.kind === 'text'
   return (
     <Box style={{ display: zoom ? 'block' : 'inline-block', position: 'relative', maxWidth: '100%' }}>
-      <img src={url} alt="Scan de la réponse de l'élève" style={{ display: 'block', maxWidth: '100%',
+      <img src={url} alt="Scan de la réponse de l'élève" draggable={controls?.kind !== 'matching'}
+        style={{ display: 'block', maxWidth: '100%',
         ...(zoom ? { width: '100%', height: 'auto' } : {}),
         maxHeight: '58vh', objectFit: 'contain', background: '#fff',
         border: '1px solid var(--mp-border-subtle)', borderRadius: 4 }} />
@@ -233,24 +340,8 @@ function ScanView({ url, item, choices, pairs, matchStart, onChoice, onMatchPoin
             border: '2px solid #1971c2', background: chosen(b) ? 'rgba(25, 113, 194, 0.35)' : 'transparent' }} />
       ))}
       {controls?.kind === 'matching' && (
-        <>
-          <svg aria-hidden style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
-            {pairs.map(([l, r], i) => {
-              const a = point('left', l), b = point('right', r)
-              return a && b ? <line key={i} x1={`${a.x * 100}%`} y1={`${a.y * 100}%`} x2={`${b.x * 100}%`}
-                y2={`${b.y * 100}%`} stroke="#fd7e14" strokeWidth="10" strokeOpacity="0.4" strokeLinecap="round" /> : null
-            })}
-          </svg>
-          {[...left.map((p) => ({ ...p, side: 'left' as const })), ...right.map((p) => ({ ...p, side: 'right' as const }))]
-            .map((p) => (
-              <button type="button" key={`${p.side}:${p.index}`} onClick={() => onMatchPoint(p.side, p.index)}
-                aria-label={`Point ${p.side === 'left' ? 'gauche' : 'droit'} ${p.index + 1}`}
-                style={{ position: 'absolute', left: `${p.x * 100}%`, top: `${p.y * 100}%`,
-                  transform: 'translate(-50%, -50%)', width: 18, height: 18, borderRadius: '50%',
-                  cursor: 'pointer', padding: 0, border: '3px solid #fd7e14',
-                  background: p.side === 'left' && matchStart === p.index ? 'rgba(253, 126, 20, 0.5)' : 'transparent' }} />
-            ))}
-        </>
+        <MatchingControls left={controls.left ?? []} right={controls.right ?? []} pairs={pairs}
+          onAdd={onAddPair} onRemove={onRemovePair} />
       )}
     </Box>
   )
@@ -269,7 +360,6 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
   const [manual, setManual] = useState('')
   const [choices, setChoices] = useState<number[]>([])
   const [pairs, setPairs] = useState<number[][]>([])
-  const [matchStart, setMatchStart] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const [, bump] = useState(0)
@@ -333,14 +423,14 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
     setManual(d?.text != null && !fromOption ? d.text : '')
     setChoices(d?.choices ?? [...(item.selected_choices ?? [])])
     setPairs(d?.pairs ?? (item.selected_pairs ?? []).map((p) => [...p]))
-    setMatchStart(null)
     if (!isBoxes(item) && !isMatching(item)) window.setTimeout(() => inputRef.current?.focus(), 0)
   }, [unit?.key, item?.response_id])
 
   // ------------------------------------------------------------ enregistrement
   function save(u: Unit, it: OcrItem, value: Omit<Done, 'status'>) {
     setDone((d) => ({ ...d, [u.key]: { ...value, status: 'saving' } }))
-    const body = isBoxes(it) ? { selected_choices: value.choices }
+    const body = value.unreadable ? { unreadable: true, cell_index: u.cellIndex }
+      : isBoxes(it) ? { selected_choices: value.choices }
       : isMatching(it) ? { selected_pairs: value.pairs }
         : { text: value.text ?? '', latex: value.text ?? '', cell_index: u.cellIndex }
     // en file, dans l'ordre : deux cases d'un même tableau ne s'écrasent jamais
@@ -440,13 +530,12 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
       setChoices((prev) => prev.includes(b.index) ? prev.filter((x) => x !== b.index) : [...prev, b.index].sort((a, c) => a - c))
     }
   }
-  function toggleMatch(side: 'left' | 'right', i: number) {
-    if (side === 'left') { setMatchStart((v) => (v === i ? null : i)); return }
-    if (matchStart == null) return
-    setPairs((prev) => prev.some(([l, r]) => l === matchStart && r === i)
-      ? prev.filter(([l, r]) => l !== matchStart || r !== i)
-      : [...prev.filter(([l, r]) => l !== matchStart && r !== i), [matchStart, i]])
-    setMatchStart(null)
+  function addPair(left: number, right: number) {
+    setPairs((prev) => prev.some(([l, r]) => l === left && r === right) ? prev : [...prev, [left, right]])
+  }
+
+  function removePair(left: number, right: number) {
+    setPairs((prev) => prev.filter(([l, r]) => l !== left || r !== right))
   }
 
   const errors = units.filter((u) => done[u.key]?.status === 'error').length
@@ -534,20 +623,30 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
                   <Text size="xs" c="dimmed" mb={6}>
                     {item.group_label}{cell?.label ? <> — <MathText text={cell.label} /></> : null}
                   </Text>
-                  <ScanView url={images.current.get(unit.key)} item={item} choices={choices} pairs={pairs}
-                    matchStart={matchStart} onChoice={toggleChoice} onMatchPoint={toggleMatch} />
+                  <ScanView key={unit.key} url={images.current.get(unit.key)} item={item} choices={choices} pairs={pairs}
+                    onChoice={toggleChoice} onAddPair={addPair} onRemovePair={removePair} />
                 </Card>
 
                 {/* ------------------------------------------- droite : les lectures */}
                 <Stack gap="sm">
-                  <Button variant="light" color="orange" onClick={sendToCorrection}>
-                    Envoyer cette réponse en correction manuelle
-                  </Button>
+                  <Group gap="xs">
+                    <Tooltip label="Compter cette case ou cette réponse comme fausse">
+                      <Button variant="light" color="red" onClick={() => save(unit, item, { unreadable: true })}>
+                        Illisible
+                      </Button>
+                    </Tooltip>
+                    <Button variant="light" color="orange" onClick={sendToCorrection}>
+                      Envoyer cette réponse en correction manuelle
+                    </Button>
+                  </Group>
+                  {mine?.unreadable && mine.status !== 'error' && (
+                    <Text size="sm" c="dimmed">Signalé comme illisible · 0 point</Text>
+                  )}
                   {isBoxes(item) || isMatching(item) ? (
                     <Card withBorder padding="md">
                       <Text size="sm" mb="md">
                         {isBoxes(item) ? 'Cliquez les carrés bleus sur le scan : plein = coché, vide = non coché.'
-                          : 'Cliquez un point à gauche puis son correspondant à droite. Recliquez une liaison pour la retirer.'}
+                          : 'Cliquez successivement sur les deux points à relier ou faites glisser un point vers l’autre. Cliquez sur un trait pour le supprimer.'}
                       </Text>
                       <Button color="blue" onClick={validateMarks}>Valider et continuer <Kbd ml={8}>Entrée</Kbd></Button>
                     </Card>

@@ -1,9 +1,11 @@
-import { Alert, Badge, Button, Card, Checkbox, Group, Modal, MultiSelect, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, UnstyledButton } from '@mantine/core'
+import { Alert, Badge, Button, Card, Checkbox, Group, Menu, Modal, MultiSelect, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { AlertTriangle, Building2, Check, Copy, Plus, RefreshCw, Truck } from 'lucide-react'
+import { AlertTriangle, Building2, Check, Copy, Eye, FileText, PenLine, Plus, Printer, RefreshCw, ScanLine, Truck, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api'
+import { api, openFile } from '../api'
+import ActionsMenu from '../components/ActionsMenu'
+import AppreciationsModal from '../components/AppreciationsModal'
 import ClassEditor, { type Catalog, type ClassRow, type SchoolRow, type TeacherRow, type Teaching, type YearRow, options, showError } from '../components/ClassEditor'
 import PrintButton from '../components/PrintButton'
 import PdfPreviewModal from '../components/PdfPreview'
@@ -11,7 +13,7 @@ import { useAppState } from '../state/AppState'
 import SubjectWizard from './subjects/SubjectWizard'
 import styles from './Establishments.module.css'
 
-type Work = { id: string; title: string; class_id: string; class_name: string; school_id: string; school_name: string; teacher_name: string; subject_name: string; stage: string; status: string; duplex: boolean; service_active: boolean; service_mode: string; copy_count: number; absent_count: number; batch_id: string | null; error: string | null; delivery_due_at: string | null; note: string; subjects_delivered_at: string | null; at_school: boolean; days_at_school: number | null; collection_overdue: boolean }
+type Work = { id: string; title: string; class_id: string; class_name: string; school_id: string; school_name: string; teacher_name: string; subject_name: string; stage: string; status: string; duplex: boolean; service_active: boolean; service_mode: string; copy_count: number; absent_count: number; batch_id: string | null; error: string | null; delivery_due_at: string | null; note: string; subjects_delivered_at: string | null; at_school: boolean; days_at_school: number | null; collection_overdue: boolean; compte_rendu?: boolean; feuilles?: boolean }
 type Dashboard = { counts: Record<string, number>; assessments: Work[]; lots_at_schools: number; overdue_collection_count: number }
 const stages: Record<string, { label: string; color: string }> = {
   prepare: { label: 'À préparer', color: 'gray' }, generating: { label: 'En génération', color: 'blue' },
@@ -43,6 +45,8 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
   const [classModal, setClassModal] = useState(false); const [classEdit, setClassEdit] = useState<ClassRow | null>(null)
   const [wizard, setWizard] = useState(false); const [wizardClass, setWizardClass] = useState<ClassRow | null>(null)
   const [inviteUrl, setInviteUrl] = useState(''); const [preview, setPreview] = useState<string | null>(null)
+  // Lot corrigé : réimpression de l'overlay et appréciations, ouvertes depuis le menu ⋮.
+  const [reprint, setReprint] = useState<string | null>(null); const [appreciations, setAppreciations] = useState<string | null>(null)
   const [busy, setBusy] = useState(false); const [yearLabel, setYearLabel] = useState('')
   const [rollClass, setRollClass] = useState<ClassRow | null>(null); const [rollYear, setRollYear] = useState<string | null>(null)
   const [rollName, setRollName] = useState(''); const [rollGrade, setRollGrade] = useState('6e'); const [rollSeries, setRollSeries] = useState<string | null>(null)
@@ -91,6 +95,40 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
     setAssignTeacher(null); setGroupTeaching(null); setGroupPath(null); setGroupStudents([]); setGroupName('')
   }
   function tracking(a: Work, values: object) { return act(() => api.patch(`/api/operations/assessments/${a.id}`, values)) }
+  function openPdf(a: Work, name: string) {
+    openFile(`/api/assessments/${a.id}/files/${name}`).catch(showError)
+  }
+  // Lot corrigé (à restituer ou terminé) : les commandes secondaires dans un menu ⋮,
+  // à commencer par le compte rendu de l'évaluation.
+  function doneMenu(a: Work) {
+    return <>
+      {a.service_active && <PrintButton assessmentId={a.id} file="correction_overlay.pdf" label="Réimprimer l’overlay" hiddenTrigger
+        open={reprint === a.id} onOpenChange={o => setReprint(o ? a.id : r => r === a.id ? null : r)} />}
+      <ActionsMenu>
+        <Tooltip position="left" multiline maw={280} label={a.compte_rendu
+          ? 'Le compte rendu de l’évaluation pour le professeur (PDF), avec les cartes des exercices à corriger en classe'
+          : 'Pas encore rédigé : cochez « Compte rendu de l’évaluation » dans Appréciations…'}>
+          <Menu.Item leftSection={<FileText size={14} />} disabled={!a.compte_rendu} onClick={() => openPdf(a, 'bilan_classe.pdf')}>
+            Rapport de l’évaluation
+          </Menu.Item>
+        </Tooltip>
+        {a.feuilles && <Menu.Item leftSection={<FileText size={14} />} onClick={() => openPdf(a, 'appreciations_feuilles.pdf')}>
+          Feuilles d’appréciations
+        </Menu.Item>}
+        <Tooltip position="left" multiline maw={280} label="Quelques paragraphes écrits à la main pour chaque élève, au verso de la copie, et le compte rendu de la classe">
+          <Menu.Item leftSection={<PenLine size={14} />} onClick={() => setAppreciations(a.id)}>Appréciations…</Menu.Item>
+        </Tooltip>
+        <Menu.Divider />
+        <Menu.Item leftSection={<ScanLine size={14} />} onClick={() => navigate(`/atelier/corrections?assessment=${a.id}`)}>Ouvrir la correction</Menu.Item>
+        <Menu.Item leftSection={<Eye size={14} />} onClick={() => setPreview(a.id)}>Aperçu du sujet</Menu.Item>
+        {a.service_active && <Menu.Item leftSection={<Printer size={14} />} onClick={() => setReprint(a.id)}>Réimprimer l’overlay</Menu.Item>}
+        {a.stage === 'complete' && <>
+          <Menu.Divider />
+          <Menu.Item leftSection={<Undo2 size={14} />} onClick={() => tracking(a, { returned: false })}>Annuler la restitution</Menu.Item>
+        </>}
+      </ActionsMenu>
+    </>
+  }
 
   return <Stack gap="lg">
     {atelier
@@ -147,7 +185,7 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
             {a.note && <Text size="sm">{a.note}</Text>}{a.error && <Alert color="red" p="xs">{a.error}</Alert>}
           </Stack>
           <Group gap="xs">
-            {['print', 'deliver', 'collect', 'scan', 'correct', 'overlay', 'return', 'complete'].includes(a.stage) && <Button size="xs" variant="subtle" onClick={() => setPreview(a.id)}>Aperçu</Button>}
+            {['print', 'deliver', 'collect', 'scan', 'correct', 'overlay'].includes(a.stage) && <Button size="xs" variant="subtle" onClick={() => setPreview(a.id)}>Aperçu</Button>}
             {a.service_active && ['print', 'deliver'].includes(a.stage) && <PrintButton assessmentId={a.id} file="subject_batch.pdf" label={a.service_mode === 'accompanied' ? 'Imprimer sujets + intercalaire' : 'Imprimer les sujets'} assessmentDuplex={a.duplex} />}
             {a.stage === 'deliver' && <Button size="xs" leftSection={<Truck size={14} />} loading={busy} onClick={() => tracking(a, { subjects_delivered: true })}>Sujets livrés</Button>}
             {a.at_school && <Button size="xs" loading={busy} onClick={() => tracking(a, { originals_received: true })}>Copies récupérées</Button>}
@@ -156,7 +194,9 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
             {a.service_active && a.stage === 'overlay' && <PrintButton assessmentId={a.id} file="correction_overlay.pdf" label="Imprimer les overlays" />}
             {a.stage === 'return' && <Button size="xs" color="teal" leftSection={<Check size={14} />} loading={busy} onClick={() => tracking(a, { returned: true })}>Copies restituées</Button>}
             <Button size="xs" variant="subtle" color="gray" onClick={() => { setNoteWork(a); setNote(a.note); setDue(a.delivery_due_at?.slice(0, 10) || '') }}>Suivi</Button>
+            {['return', 'complete'].includes(a.stage) && doneMenu(a)}
           </Group></Group></Card>)}
+        {appreciations && <AppreciationsModal assessmentId={appreciations} opened onClose={() => setAppreciations(null)} onChanged={() => void refreshWork()} />}
       </Stack></Tabs.Panel>
       <Tabs.Panel value="schools" pt="lg"><Stack><Group justify="space-between"><Text c="dimmed">Pays d’implantation et programmes enseignés sont indépendants.</Text><Button onClick={() => editSchool()}>Ajouter un établissement</Button></Group>
         <SimpleGrid cols={{ base: 1, md: 2 }}>{schools.map(s => <Card key={s.id} withBorder><Group justify="space-between"><Text fw={700}>{s.name}</Text><Badge color={s.service_active ? 'green' : 'orange'}>{s.service_active ? 'Actif' : 'Suspendu'}</Badge></Group>

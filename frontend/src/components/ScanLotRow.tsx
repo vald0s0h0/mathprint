@@ -4,8 +4,11 @@
 // la correction entière (titre, absents) reste dans l'en-tête de la carte.
 import { useState } from 'react'
 import { Badge, Button, Group, Loader, Menu, Text, Tooltip } from '@mantine/core'
-import { CloudOff, Download, Eye, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
+import { CloudOff, Download, Eye, FileText, PenLine, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
+import { notifications } from '@mantine/notifications'
+import { openFile } from '../api'
 import ActionsMenu from './ActionsMenu'
+import AppreciationsModal from './AppreciationsModal'
 import { LateConflictButton } from './LateJobs'
 import PrintButton from './PrintButton'
 import SegmentBar, { STEP_COUNT, type Segment } from './SegmentBar'
@@ -54,6 +57,27 @@ export function MacStatusButton({ ocr }: { ocr: OcrLocal }) {
   )
 }
 
+/** Appréciations en cours (backend : appreciation_job.progress). */
+export type AppreciationProgress = {
+  running: boolean; waiting: boolean; copies: number; done: number; message: string
+}
+
+/** Bouton d'état des appréciations : spinner pendant la rédaction ; ouvre la fenêtre. */
+function AppreciationStatusButton({ p, onOpen }: { p: AppreciationProgress; onOpen: () => void }) {
+  const tip = p.running
+    ? (p.message || 'Rédaction en cours') + '. Cliquer pour suivre.'
+    : 'Demande enregistrée : le Mac rédige les appréciations dans les cinq minutes (il doit être allumé).'
+  return (
+    <Tooltip label={tip} multiline maw={300}>
+      <Button size="xs" variant="light" color="blue" onClick={onOpen}
+        leftSection={<Loader size={12} color="blue" />} data-testid="appreciations-status"
+        style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {p.running ? `Appréciations ${p.done}/${p.copies}` : 'Appréciations en attente du Mac'}
+      </Button>
+    </Tooltip>
+  )
+}
+
 export type Lot = {
   wave: number
   stage: LotStage
@@ -69,6 +93,10 @@ export type Lot = {
   rebuilding: boolean
   /** Lecture sur le Mac (cascade, ou ombre avant OCRiser) : voir `MacState`. */
   ocrLocal?: OcrLocal | null
+  /** Appréciations en cours (lot principal seulement). */
+  appreciations?: AppreciationProgress | null
+  /** Compte rendu de l'évaluation rédigé (lot principal seulement). */
+  compteRendu?: boolean
   /** Élèves du lot (nommés à côté du pipeline s'il y en a moins de 4). */
   students: string[]
   /** Dépôt et pages du lot (infobulle du badge). */
@@ -106,6 +134,7 @@ const LOT_W = 108
 export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
   const ready = lot.stage === 'ready'
   const [reprintOpen, setReprintOpen] = useState(false)
+  const [appreciationsOpen, setAppreciationsOpen] = useState(false)
   // « Affiner » en bouton, à gauche de l'action principale, quand l'impression de l'overlay est
   // attendue ; l'aperçu est alors dans le menu ⋮ (comme dans les autres états)
   const printExpected = ready && lot.overlayReady && !lot.stale && !lot.printed
@@ -156,6 +185,9 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             </Button>
           )}
 
+          {lot.appreciations && (
+            <AppreciationStatusButton p={lot.appreciations} onOpen={() => setAppreciationsOpen(true)} />
+          )}
           {lot.stage === 'conflict' && (
             <LateConflictButton batchId={h.batchId} count={lot.conflicts} onResolved={h.onChanged} />
           )}
@@ -243,6 +275,27 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
                 </Menu.Item>
               </Tooltip>
             )}
+            {ready && lot.overlayReady && lot.wave === 0 && (
+              <Tooltip position="left" multiline maw={280} label="Quelques paragraphes écrits à la main pour chaque élève, au verso de la copie, et un bilan de la classe">
+                <Menu.Item leftSection={<PenLine size={14} />} onClick={() => setAppreciationsOpen(true)}
+                  data-testid="lot-appreciations">
+                  Appréciations…
+                </Menu.Item>
+              </Tooltip>
+            )}
+            {ready && lot.overlayReady && lot.wave === 0 && (
+              <Tooltip position="left" multiline maw={280}
+                label={lot.compteRendu
+                  ? 'Le compte rendu de l\'évaluation pour le professeur (PDF), avec les cartes des exercices à corriger en classe'
+                  : 'Pas encore de bilan : cochez « Compte rendu de l\'évaluation » dans Appréciations…'}>
+                <Menu.Item leftSection={<FileText size={14} />} disabled={!lot.compteRendu}
+                  data-testid="lot-bilan"
+                  onClick={() => openFile(`/api/assessments/${h.assessmentId}/files/bilan_classe.pdf`)
+                    .catch((e) => notifications.show({ color: 'red', message: (e as Error).message }))}>
+                  Bilan de l'évaluation
+                </Menu.Item>
+              </Tooltip>
+            )}
             {ready && lot.distributed && (
               <Menu.Item leftSection={<Undo2 size={14} />} onClick={() => h.onDistributed(false)}>
                 Annuler la distribution
@@ -303,6 +356,10 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
               </Tooltip>
             )}
           </ActionsMenu>
+          {appreciationsOpen && (
+            <AppreciationsModal assessmentId={h.assessmentId} opened={appreciationsOpen}
+              onClose={() => setAppreciationsOpen(false)} onChanged={h.onChanged} />
+          )}
         </Group>
       ) : <div />}
     </>

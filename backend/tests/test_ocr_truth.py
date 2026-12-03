@@ -70,6 +70,22 @@ def test_only_cells_the_teacher_saw_get_a_truth(world, mathpix):
     assert (z.truth_surface, z.auto_error) == ("5|1,8", True)
 
 
+def test_marking_a_cell_unreadable_withdraws_its_transcription(world, mathpix):
+    db, k, _b = _run_cascade(world, mathpix, ocr_audit_share=1.0)
+    resp = _resp(db, world, 2)
+    scans_router.confirm_ocr_reading(resp.id, db, None)
+    scans_router.update_ocr_reading(
+        resp.id, scans_router.OcrReadingIn(unreadable=True, cell_index=1), db, None)
+    ocr_truth.backfill(db, world.zones[2].id)
+    db.commit()
+
+    assert _decision(db, k[(2, 0, None)]).truth_surface == "5"
+    unreadable = _decision(db, k[(2, 1, None)])
+    assert (unreadable.truth_surface, unreadable.auto_error) == (None, None)
+    zone = db.query(OcrDecision).filter_by(zone_id=world.zones[2].id, crop_id=None).one()
+    assert (zone.truth_surface, zone.auto_error) == (None, None)
+
+
 def test_manual_decisions_are_never_auto_errors(world, mathpix):
     def conflict(k):
         r = _cascade_reads(k)

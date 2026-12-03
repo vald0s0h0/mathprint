@@ -5,10 +5,12 @@
 //   rouge  = bloqué
 //   gris   = à venir
 // Même hauteur que le badge de taille du lot ; utilisée par chaque lot scanné.
-import { Text, Tooltip } from '@mantine/core'
+import { Loader, Text, Tooltip } from '@mantine/core'
 
 export type SegState = 'green' | 'orange' | 'blue' | 'gray' | 'red'
-export type Segment = { phase: string; label?: string; state: SegState }
+/** `busy` : libellé de l'étape pendant un travail qui n'est pas le sien d'origine
+ *  (ex. « Appréciations » sur l'étape Copies), affiché en bleu animé. */
+export type Segment = { phase: string; label?: string; state: SegState; busy?: string }
 /** Étape ajoutée en fin de barre (ex. « Distribué »), cliquable si `onClick`. */
 export type ExtraStep = Segment & { onClick?: () => void; hint?: string }
 
@@ -61,6 +63,7 @@ const LABELS: Record<string, { green: string; blue: string; orange: string; gray
   distribute: { green: 'Distribué', blue: 'Distribution', orange: 'À distribuer', gray: 'Distribution' },
 }
 function labelOf(s: Segment): string {
+  if (s.busy && s.state === 'blue') return s.busy
   const table = LABELS[s.phase]
   if (!table) return s.label ?? s.phase
   // bloqué : on garde le libellé de l'étape en cours
@@ -82,6 +85,7 @@ function Cell({ s, first, last }: { s: ExtraStep; first: boolean; last: boolean 
         cursor: clickable ? 'pointer' : 'default',
         borderRadius: `${first ? 4 : 0}px ${last ? 4 : 0}px ${last ? 4 : 0}px ${first ? 4 : 0}px`,
       }}>
+      {s.busy && s.state === 'blue' && <Loader size={10} color="currentColor" />}
       <Text span inherit fz="xs" fw={400}
         style={{ whiteSpace: 'nowrap' }}>{labelOf(s)}</Text>
     </div>

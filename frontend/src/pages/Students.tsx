@@ -2,15 +2,16 @@
 // classe (nom, cycle, année, élèves collés), tableau enrichi qui se compacte
 // quand le volet de détail s'ouvre à droite.
 import {
-  ActionIcon, Badge, Button, Card, Checkbox, Grid, Group, Modal, Progress, ScrollArea,
-  Select, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip,
+  ActionIcon, Badge, Button, Card, Checkbox, Grid, Group, Progress, ScrollArea,
+  Select, Stack, Table, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { AlertTriangle, GripVertical, Lock, Plus, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, GripVertical, Lock, Plus, RefreshCw, Users, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { useSearchParams } from 'react-router-dom'
 import ClassEditor, { type ClassRow } from '../components/ClassEditor'
+import StudentRosterModal from '../components/StudentRosterModal'
 import CompactClassSelector, { sortClassChoices } from '../components/CompactClassSelector'
 import { CYCLES, useAppState } from '../state/AppState'
 import { masteryColor } from '../utils/mastery'
@@ -89,8 +90,7 @@ export default function Students() {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [history, setHistory] = useState<HistoryRow[]>([])
   const [reports, setReports] = useState<Report[]>([])
-  const [batchText, setBatchText] = useState('')
-  const [batchOpen, setBatchOpen] = useState(false)
+  const [rosterOpen, setRosterOpen] = useState(false)
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const { cycle, matches, subject } = useAppState()
 
@@ -130,14 +130,6 @@ export default function Students() {
     setHistory(h.items)
   }
 
-  async function addBatch() {
-    if (!selClass) return
-    const r = await api.post<{ created: number }>(
-      `/api/classes/${selClass.id}/students/batch`, { text: batchText })
-    notifications.show({ color: 'green', message: `${r.created} élève(s) ajouté(s)` })
-    setBatchText(''); setBatchOpen(false)
-    pickClass(selClass); refreshClasses()
-  }
 
   async function moveStudent(targetId: string) {
     if (!selClass || !draggedId || draggedId === targetId) return
@@ -225,8 +217,9 @@ export default function Students() {
                   <Button size="xs" variant="subtle" onClick={() => setFamilyOpen(true)}>
                     Bilans famille
                   </Button>
-                  <Button size="xs" variant="light" onClick={() => setBatchOpen(true)}>
-                    Ajouter des élèves
+                  <Button size="xs" variant="light" leftSection={<Users size={14} />}
+                    onClick={() => setRosterOpen(true)}>
+                    Gestion des élèves
                   </Button>
                 </Group>
               </Group>
@@ -309,7 +302,7 @@ export default function Students() {
               </Table>
               {students.length === 0 && (
                 <Text size="sm" c="dimmed" ta="center" py="md">
-                  Aucun élève — utilisez « Ajouter des élèves » pour coller la liste.
+                  Aucun élève — utilisez « Gestion des élèves » pour coller la liste.
                 </Text>
               )}
             </Stack>
@@ -533,16 +526,12 @@ export default function Students() {
         onClose={() => setFamilyOpen(false)} />
       <ClassEditor opened={wizardOpen} onClose={() => setWizardOpen(false)} onSaved={refreshClasses} editing={editingClass} />
 
-      <Modal opened={batchOpen} onClose={() => setBatchOpen(false)}
-        title={<Text fw={650}>Ajouter des élèves — {selClass?.name}</Text>}>
-        <Stack>
-          <Text size="sm" c="dimmed">
-            Coller une liste : un nom d’élève par ligne. Les nouveaux élèves sont ajoutés à la fin.
-          </Text>
-          <Textarea rows={8} value={batchText} onChange={(e) => setBatchText(e.target.value)} />
-          <Button onClick={addBatch} disabled={!batchText.trim()}>Ajouter</Button>
-        </Stack>
-      </Modal>
+      <StudentRosterModal classId={selClass?.id ?? null} className={selClass?.name}
+        opened={rosterOpen} onClose={() => setRosterOpen(false)}
+        onChanged={() => {
+          if (!selClass) return
+          void pickClass(selClass); refreshClasses()
+        }} />
     </Stack>
   )
 }

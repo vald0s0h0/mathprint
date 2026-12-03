@@ -95,6 +95,31 @@ def raster_pdf(path: str, dpi: int = DPI) -> list[np.ndarray]:
     return list(iter_raster_pdf(path, dpi))
 
 
+def raster_page(path: str, index: int) -> np.ndarray | None:
+    """UNE page du scan accumulé d'un lot (index de ScannedPage.source_index), sans
+    rastériser les autres. None si l'index sort du fichier."""
+    if Path(path).suffix.lower() != ".pdf":
+        pages = raster_any(path)
+        return pages[index] if 0 <= index < len(pages) else None
+    doc = pdfium.PdfDocument(path)
+    try:
+        if not 0 <= index < len(doc):
+            return None
+        page = doc[index]
+        try:
+            bitmap = page.render(scale=DPI / 72.0, rev_byteorder=True)
+            try:
+                arr = bitmap.to_numpy()
+                code = cv2.COLOR_RGBA2BGR if arr.shape[2] == 4 else cv2.COLOR_RGB2BGR
+                return cv2.cvtColor(arr, code)
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        doc.close()
+
+
 def count_pages(path: str) -> int:
     """Nombre de pages d'un scan sans le rastériser (1 pour une image)."""
     if Path(path).suffix.lower() != ".pdf":
@@ -249,7 +274,8 @@ def detect_fiducials(img: np.ndarray) -> dict[str, np.ndarray]:
     return found
 
 
-def analyze_page(img: np.ndarray, forced_page_id: str | None = None) -> PageAnalysis:
+def analyze_page(img: np.ndarray, forced_page_id: str | None = None,
+                 keep_salmon: bool = False) -> PageAnalysis:
     """Identifie la page par ses marqueurs et la recale sur le gabarit A4.
 
     `forced_page_id` : identité posée à la main par le professeur sur une page
@@ -356,7 +382,7 @@ def analyze_page(img: np.ndarray, forced_page_id: str | None = None) -> PageAnal
             res.warnings.append("dropout_swatch_unreadable")
         elif res.dropout_target.residual > SWATCH_RESIDUAL_WARN:
             res.warnings.append("dropout_grid_not_erased")
-    res.warped = flatten_background(warped, res.dropout_target)
+    res.warped = flatten_background(warped, res.dropout_target, keep_salmon)
     res.status = "registered"
     return res
 
@@ -647,11 +673,13 @@ _FLATTEN_DOWN = 8            # sous-échantillonnage pour estimer le fond (vites
 _FLATTEN_KERNEL_MM = 12.0    # noyau de fermeture, > plus gros aplat d'encre à garder
 
 
-def flatten_background(bgr: np.ndarray, target: "DropoutProfile | None" = None) -> np.ndarray:
+def flatten_background(bgr: np.ndarray, target: "DropoutProfile | None" = None,
+                       keep_salmon: bool = False) -> np.ndarray:
     """Retire le saumon (dropout) puis blanchit le fond par division par la carte
     d'illumination. Idempotent sur une page déjà blanche (le fond y vaut ~255).
-    Une seule passe par page — sert la détection QCM ET l'OCR Mathpix."""
-    no_salmon = dropout_filter(bgr, target)
+    Une seule passe par page — sert la détection QCM ET l'OCR Mathpix.
+    `keep_salmon` : on garde le saumon (copie à REIMPRIMER, pas à lire)."""
+    no_salmon = bgr if keep_salmon else dropout_filter(bgr, target)
     h, w = no_salmon.shape[:2]
     down = _FLATTEN_DOWN
     sw, sh = max(1, w // down), max(1, h // down)

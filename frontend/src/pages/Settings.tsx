@@ -24,6 +24,7 @@ import PrinterSettings, { type PrintersInfo } from '../components/PrinterSetting
 import TeachingPreferences from '../components/TeachingPreferences'
 import ShortcutsSettings from '../components/ShortcutsSettings'
 import SettingsSection from '../components/SettingsSection'
+import SujetsAdminSection from '../components/SujetsAdminSection'
 import TemplateEditor from '../components/TemplateEditor'
 
 type Me = {
@@ -486,6 +487,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
 
         {adminPage && isAdmin && <Tabs.Panel value="pedagogie" {...pp}>
           <Stack>
+            <SujetsAdminSection />
             <SettingsSection title="Lecture OCR et vision"
               description="Après la lecture des scans, « OCRiser » ne présente que les réponses dont la confiance OCR/CV est sous ce seuil, avant toute correction.">
               <Group align="flex-end">
@@ -862,6 +864,13 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
               onChange={(e) => setPurgeTracking(e.currentTarget.checked)}
               label="Supprimer aussi les données de suivi des élèves issues de cette correction"
               description="Preuves de compétence, courbe d'oubli, niveaux calculés et appréciations : les élèves reviennent à leur suivi d'avant cette correction." />
+          )}
+          {confirmTarget?.kind === 'students' && (
+            <Alert color="orange" p="xs">
+              Pour un élève qui quitte la classe, enregistrez plutôt son départ (Élèves › Gestion des
+              élèves) : ses copies et ses notes sont gardées. Supprimer efface aussi ses copies déjà
+              imprimées, qui ne pourront plus être corrigées.
+            </Alert>
           )}
           <Text size="xs" c="dimmed">Cette action est irréversible, y compris les fichiers stockés.</Text>
           <Group justify="flex-end">

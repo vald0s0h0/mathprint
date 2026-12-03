@@ -74,7 +74,7 @@ function chooseDestination(printers: Printers) {
 
 export default function PrintButton({
   assessmentId, file, label = 'Imprimer', size = 'xs', assessmentDuplex = false, wave = 0,
-  open, onOpenChange, hiddenTrigger = false, pages, popoverZIndex,
+  open, onOpenChange, hiddenTrigger = false, pages, popoverZIndex, copyId, copyMode = 'overlay',
 }: {
   assessmentId: string; file: string; label?: string; size?: string
   assessmentDuplex?: boolean
@@ -87,9 +87,15 @@ export default function PrintButton({
   // partielle (copie perdue, page abîmée…) ne change jamais l'état du sujet.
   pages?: number[]
   popoverZIndex?: number
+  // Overlay : ne réimprimer que la copie de cet élève (feuille abîmée). `overlay` = les
+  // marques seules ; `scan` = la copie scannée (saumon gardé) avec ses marques. Ne change
+  // jamais l'état d'impression de l'overlay.
+  copyId?: string; copyMode?: 'overlay' | 'scan'
 }) {
   const partial = pages !== undefined
-  const isOverlay = file === 'correction_overlay.pdf'
+  const isOverlayFile = file === 'correction_overlay.pdf'
+  const singleCopy = isOverlayFile && !!copyId
+  const isOverlay = isOverlayFile && !singleCopy
   const [printers, setPrinters] = useState<Printers | null>(null)
   const [opened, setOpened] = useState(false)
   useEffect(() => { if (open !== undefined) setOpened(open) }, [open])
@@ -151,7 +157,7 @@ export default function PrintButton({
   }, [printersWanted, printersTick, opened])
 
   useEffect(() => {
-    if (!isOverlay || !printersWanted || !printer) return
+    if (!isOverlayFile || !printersWanted || !printer) return
     let active = true
     const query = new URLSearchParams({ assessment_id: assessmentId, printer, wave: String(wave) })
     api.get<OverlayQueue>(`/api/printers/overlay-queue?${query}`).then((next) => {
@@ -166,7 +172,7 @@ export default function PrintButton({
       if (active && opened) notifications.show({ color: 'red', message: (error as Error).message })
     })
     return () => { active = false }
-  }, [isOverlay, printersWanted, printer, assessmentId, queueTick, wave])
+  }, [isOverlayFile, printersWanted, printer, assessmentId, queueTick, wave])
 
   useEffect(() => {
     setRectoDone(Boolean(printer
@@ -233,6 +239,7 @@ export default function PrintButton({
         duplex: file === 'subject_batch.pdf' && assessmentDuplex && selectedPrinter?.duplex,
         pass_side: passSide,
         ...(partial ? { pages } : {}),
+        ...(singleCopy ? { copy_id: copyId, copy_mode: copyMode } : {}),
         ...(isOverlay && nextEntry ? {
           start_position: nextEntry.position, expected_student: nextEntry.student, wave,
         } : {}),
@@ -284,7 +291,7 @@ export default function PrintButton({
   const selectedPrinter = printers
     ? [...printers.local, ...printers.network].find((p) => p.name === printer)
     : undefined
-  const twoSided = isOverlay ? Boolean(queue?.assessment_duplex)
+  const twoSided = isOverlayFile ? Boolean(queue?.assessment_duplex)
     : file === 'subject_batch.pdf' && assessmentDuplex && !partial
   const manualDuplex = twoSided && selectedPrinter != null && !selectedPrinter.duplex
 
@@ -382,6 +389,11 @@ export default function PrintButton({
           {partial && (
             <Alert color="blue" p="xs">
               Impression partielle : l’état du sujet ne change pas.
+            </Alert>
+          )}
+          {singleCopy && (
+            <Alert color="blue" p="xs">
+              Réimpression d’une seule copie : l’état d’impression de l’overlay ne change pas.
             </Alert>
           )}
           {pendingJob && (

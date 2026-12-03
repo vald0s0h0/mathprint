@@ -49,6 +49,9 @@ class Sheet:
     recto: int | None = None          # index de page dans le PDF d'overlay
     verso: int | None = None
     page_nos: list[int] = field(default_factory=list)
+    copy_id: str | None = None        # copie de la feuille (appréciation au verso)
+    appreciation: int | None = None   # page du PDF des appréciations, sur la face verso
+    verso_blank: bool = False         # verso blanc scanné, sans identité : face libre
 
     @property
     def pages_label(self) -> str:
@@ -92,7 +95,8 @@ def group_sheets(sides: list[dict], *, duplex: bool) -> list[Sheet]:
 
     def new_sheet(side: dict) -> Sheet:
         sheet = Sheet(student=side["student"], identified=side["identified"],
-                      stream_index=len(sheets), pass_through=bool(side.get("pass_through")))
+                      stream_index=len(sheets), pass_through=bool(side.get("pass_through")),
+                      copy_id=side.get("copy_id"))
         sheets.append(sheet)
         return sheet
 
@@ -122,6 +126,7 @@ def group_sheets(sides: list[dict], *, duplex: bool) -> list[Sheet]:
         previous = sheets[-1] if sheets else None
         if previous and previous.verso is None and previous.recto == index - 1:
             previous.verso = index
+            previous.verso_blank = True
         else:
             new_sheet(side).recto = index
     return sheets
@@ -133,17 +138,77 @@ def physical_queue(sheets: list[Sheet], *, adf_reversed: bool) -> list[Sheet]:
     return list(reversed(sheets)) if adf_reversed else list(sheets)
 
 
-def overlay_document(source: Path, sheets: list[Sheet],
+def last_sheets(sheets: list[Sheet]) -> dict[str, Sheet]:
+    """La DERNIÈRE feuille de chaque copie dans la pile (hors feuilles de passage)."""
+    last: dict[str, Sheet] = {}
+    for sheet in sheets:
+        if sheet.copy_id and not sheet.pass_through:
+            current = last.get(sheet.copy_id)
+            if current is None or max(sheet.page_nos or [0]) >= max(current.page_nos or [0]):
+                last[sheet.copy_id] = sheet
+    return last
+
+
+def attach_appreciations(sheets: list[Sheet], index: dict[str, int], *,
+                         waves: dict[str, int] | None = None, wave: int = 0) -> None:
+    """Pose l'appréciation de chaque copie ({copie: page} de services.handwritten) sur
+    la face libre de sa DERNIÈRE feuille : verso absent, ou verso blanc scanné sans
+    identité (il ne porte aucune correction). Une copie sans face libre dans la pile
+    n'est pas dans l'index : handwritten.publish l'a mise en feuille séparée."""
+    for copy_id, sheet in last_sheets(sheets).items():
+        # copie scannée en plusieurs piles : l'appréciation suit la seule pile qui
+        # porte sa dernière feuille (handwritten._pile)
+        if (waves or {}).get(copy_id, wave) != wave:
+            continue
+        if copy_id in index and (sheet.verso is None or sheet.verso_blank):
+            sheet.appreciation = index[copy_id]
+
+
+NOTICE_TEXT = "Ton appréciation est au verso"
+
+
+def stamp_appreciation_notice(page: PageObject, offset_mm: tuple[float, float] = (0.0, 0.0)) -> None:
+    """Au bas du recto, au centre de la bande des marqueurs (entre le code de page et la
+    plage de couleur, à la hauteur des fiduciels du bas), en rouge : l'appréciation est
+    au verso. Posée seulement quand une appréciation sera imprimée sur cette feuille."""
+    from reportlab.lib.colors import HexColor
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    from . import pdfgen
+    left = pdfgen.DM_X + pdfgen.DM_W + 3 * mm          # après le code de page
+    right = pdfgen.SWATCH_X - 3 * mm                   # avant la plage de couleur
+    cx = (left + right) / 2 + offset_mm[0] * mm
+    cy = pdfgen.MARGIN + pdfgen.QR_MINI / 2 - 3 + offset_mm[1] * mm
+    width, height = float(page.mediabox.width), float(page.mediabox.height)
+    buf = BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(width, height))
+    c.setFillColor(HexColor("#b02c38"))
+    c.setFont("Helvetica-Oblique", 9)
+    c.drawCentredString(cx, cy, NOTICE_TEXT + "  \u2192")
+    c.save()
+    page.merge_page(PdfReader(BytesIO(buf.getvalue())).pages[0])
+
+
+def overlay_document(source: "Path | bytes", sheets: list[Sheet],
                      side: Literal["all", "recto", "verso"], *, duplex: bool,
-                     offset_mm: tuple[float, float] = (0.0, 0.0)) -> bytes:
+                     offset_mm: tuple[float, float] = (0.0, 0.0),
+                     appreciations: "Path | bytes | None" = None,
+                     bilan: Path | None = None) -> bytes:
     """PDF des seules feuilles demandées, dans l'ordre du flux ADF.
 
     `offset_mm` déplace les marques sur chaque face imprimée ; le format de la
     page ne change pas. L'appelant applique ensuite la compensation d'ordre,
     comme pour tout document.
+
+    `appreciations` : le PDF des versos manuscrits ; une feuille dont
+    `appreciation` est posée (attach_appreciations) le reçoit sur sa face verso,
+    sans décalage : il ne se cale sur rien. `bilan` : une feuille blanche de plus à
+    la fin de la pile, pour le professeur (imprimée au recto, verso blanc).
     """
-    reader = PdfReader(str(source))
+    reader = PdfReader(BytesIO(source) if isinstance(source, bytes) else str(source))
     writer = PdfWriter()
+    verso_reader = (PdfReader(BytesIO(appreciations) if isinstance(appreciations, bytes)
+                              else str(appreciations)) if appreciations else None)
 
     def add(index: int | None):
         if index is not None:
@@ -158,15 +223,37 @@ def overlay_document(source: Path, sheets: list[Sheet],
             writer.add_page(PageObject.create_blank_page(
                 width=first.mediabox.width, height=first.mediabox.height))
 
+    def add_verso(sheet: Sheet):
+        if (verso_reader is not None and sheet.appreciation is not None
+                and sheet.appreciation < len(verso_reader.pages)):
+            writer.add_page(verso_reader.pages[sheet.appreciation])
+        else:
+            add(sheet.verso)
+
+    def add_recto(sheet: Sheet):
+        add(sheet.recto)
+        if (verso_reader is not None and sheet.appreciation is not None
+                and sheet.appreciation < len(verso_reader.pages) and sheet.recto is not None):
+            # l'élève doit savoir qu'il y a une appréciation au dos de cette feuille
+            stamp_appreciation_notice(writer.pages[-1], offset_mm)
+
     for sheet in sorted(sheets, key=lambda value: value.stream_index):
         if side == "recto":
-            add(sheet.recto)
+            add_recto(sheet)
         elif side == "verso":
-            add(sheet.verso)
+            add_verso(sheet)
         else:
-            add(sheet.recto)
+            add_recto(sheet)
             if duplex:
-                add(sheet.verso)
+                add_verso(sheet)
+    if bilan is not None:
+        # le compte rendu du professeur : une feuille par page, recto seul
+        pages = PdfReader(str(bilan)).pages
+        for page in pages:
+            if side in ("all", "recto"):
+                writer.add_page(page)
+            if side == "verso" or (side == "all" and duplex):
+                add(None)   # chaque feuille du compte rendu garde sa place dans la passe verso
     out = BytesIO()
     writer.write(out)
     return out.getvalue()

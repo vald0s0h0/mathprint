@@ -206,12 +206,14 @@ def has_valid_math(text: str) -> bool:
 _PNG_DPI = 600
 
 
-def render_math_png(latex: str, font_size_pt: float = 10.0) -> tuple[bytes, float, float, float]:
+def render_math_png(latex: str, font_size_pt: float = 10.0,
+                    color: str = "") -> tuple[bytes, float, float, float]:
     """Rasterise un span LaTeX en PNG serré, fond transparent.
 
     Retourne (png_bytes, largeur_pt, hauteur_pt, profondeur_pt) où la
     profondeur est la descente sous la ligne de base (pour aligner le PNG sur
-    la ligne de texte reportlab). Cache disque PNG + sidecar JSON.
+    la ligne de texte reportlab). Cache disque PNG + sidecar JSON. `color` :
+    l'encre (« #b02c38 »), noire par défaut.
     """
     latex = (latex or "").strip()
     if not latex:
@@ -221,7 +223,8 @@ def render_math_png(latex: str, font_size_pt: float = 10.0) -> tuple[bytes, floa
     # en style display gardent leurs chiffres lisibles (pas de réduction 70 %).
     latex = re.sub(r"\\(?:tfrac|frac)(?![A-Za-z])", lambda _: r"\dfrac", latex)
     # Nouveau cache : les PNG v4 avaient un fond blanc opaque.
-    key = hashlib.sha256(f"v5-transparent:{latex}:{font_size_pt}:dejavusans".encode()).hexdigest()
+    ink = f":{color}" if color else ""
+    key = hashlib.sha256(f"v5-transparent:{latex}:{font_size_pt}:dejavusans{ink}".encode()).hexdigest()
     cache_dir = Path(settings.data_dir) / "mathcache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     png_file = cache_dir / f"{key}.png"
@@ -240,7 +243,7 @@ def render_math_png(latex: str, font_size_pt: float = 10.0) -> tuple[bytes, floa
     width, height, depth_pt, _, _ = mathtext.MathTextParser('path').parse(
         formula, dpi=72, prop=prop)
     fig = Figure(figsize=(width / 72.0, height / 72.0))
-    fig.text(0, depth_pt / height, formula, fontproperties=prop)
+    fig.text(0, depth_pt / height, formula, fontproperties=prop, **({"color": color} if color else {}))
     fig.savefig(buf, dpi=_PNG_DPI, format='png', transparent=True)
     png = buf.getvalue()
 

@@ -151,7 +151,7 @@ def fallback_bareme(response_type: str, grading: dict) -> float:
 # que pour le professeur :
 #
 #   - QCM à réponse UNIQUE : l'élève prend UNE décision (quelle case cocher),
-#     elle vaut 1 point, tout ou rien.
+#     elle vaut 1 point, partagé entre les cases cochées.
 #   - QCM à choix MULTIPLES et grille à cocher : chaque case est une décision, et
 #     chaque décision juste vaut un demi-point — cocher une case qu'il fallait
 #     cocher COMME laisser vide une case qu'il ne fallait pas cocher.

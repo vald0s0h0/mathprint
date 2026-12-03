@@ -77,6 +77,14 @@ def _importer(db, donnees: dict) -> dict:
         if not isinstance(p, dict):
             bilan.echecs += 1
             continue
+        # pages écrites à la main sur le Mac (l'API manuscrite n'y écoute que là).
+        # Un Mac d'une version précédente les envoyait à la place de `manuscrit`.
+        blocs = p.pop("blocs_manuscrits", None)
+        if isinstance(p.get("manuscrit"), dict):
+            blocs = p.pop("manuscrit") or blocs
+        if blocs:
+            from . import handwritten
+            handwritten.import_blocks(blocs)
         try:
             vague.importer_paquet(db, p, p.get("reponse"), moteur=moteur,
                                   log=bilan.lignes.append, bilan=bilan)
@@ -88,6 +96,32 @@ def _importer(db, donnees: dict) -> dict:
 
 
 # ------------------------------------------------------------------- côté Mac
+
+def ecrire_sur_le_mac(paquet: dict, raw, log: Callable[[str], None]) -> dict:
+    """Appréciations rédigées pour le NAS : le Mac valide les paragraphes comme le fera
+    l'import, les fait écrire par l'API manuscrite (qui n'écoute que sur ce Mac), et
+    rend les blocs écrits, à joindre au paquet ({clé: {png, meta}}). Une page non
+    écrite partira en police rouge : l'import n'attend jamais."""
+    from . import appreciation, handwritten, vague
+    pages: list[tuple[list[str], int]] = []
+    if paquet.get("manuscrit") is False or paquet.get("type") != "apprecier_detail":
+        return {}           # texte imprimé, ou compte rendu du professeur : rien à écrire
+    if paquet.get("type") == "apprecier_detail":
+        # même lecture de la réponse que l'import (vague.importer_detail)
+        listed = (raw.get("copies") or raw.get("appreciations")) if isinstance(raw, dict) else None
+        rows = {vague._row_key(r.get("id")): r for r in listed or [] if isinstance(r, dict)}
+        for key, copy_id in (paquet.get("copies") or {}).items():
+            paragraphs, _reason = appreciation.check_paragraphs(
+                vague._row_paragraphs(rows.get(vague._row_key(key))),
+                facts_text=str((paquet.get("faits") or {}).get(key) or ""))
+            if paragraphs:
+                pages.append((paragraphs, handwritten.seed_for(str(copy_id))))
+    if not pages:
+        return {}
+    handwritten.write_paragraph_pages(pages, log=log)
+    keys = [k for paragraphs, seed in pages for k in handwritten.page_keys(paragraphs, seed)]
+    return handwritten.export_blocks(keys)
+
 
 def _script(argv: list[str], entree: str | None) -> str:
     return ("from app.services import vague_distante as v\n"
@@ -128,7 +162,8 @@ def _ajouter(bilan: vague.Bilan, distant: dict) -> None:
 
 def run(taches: list[str], *, hote: str = HOTE, moteur: str = "haiku", devoir: str | None = None,
         classe: str | None = None, essai: bool = False, ask: vague.Ask | None = None,
-        log: Callable[[str], None] = print, lot: int = LOT, transport=None) -> vague.Bilan:
+        log: Callable[[str], None] = print, lot: int = LOT, transport=None,
+        _reprise: int = 0) -> vague.Bilan:
     bilan = vague.Bilan()
     transport = transport or ssh_python
     args = ["exporter", *(taches or ["tout"])]
@@ -170,6 +205,9 @@ def run(taches: list[str], *, hote: str = HOTE, moteur: str = "haiku", devoir: s
                 log(f"{head} : échec ({e})")
                 continue
             meta = {k: v for k, v in p.items() if k not in ("system", "text")}
+            if p.get("type") in vague.REDACTION and not essai:
+                # sous leur propre clé : `manuscrit` dit si le paquet est écrit à la main
+                meta["blocs_manuscrits"] = ecrire_sur_le_mac(p, raw, log)
             envoi.append({**meta, "titre": head, "reponse": raw})
             if len(envoi) >= lot:
                 vider()
@@ -178,6 +216,17 @@ def run(taches: list[str], *, hote: str = HOTE, moteur: str = "haiku", devoir: s
         bilan.arret = str(e)
     for ligne in bilan.lignes:
         log(ligne)
+    # Les fiches attendent la liste des erreurs de leur devoir, le bilan de classe
+    # attend que toutes les copies soient écrites : on repasse (deux fois au plus).
+    if (_reprise < 2 and not essai and not bilan.arret and (bilan.appreciations or bilan.listes)
+            and any(t in (taches or ["tout"]) for t in ("apprecier", "tout"))):
+        suite = run(["apprecier"], hote=hote, moteur=moteur, devoir=devoir, classe=classe,
+                    ask=ask, log=log, lot=lot, transport=transport, _reprise=_reprise + 1)
+        for f in fields(bilan):
+            if f.name == "arret":
+                bilan.arret = suite.arret
+            elif f.name != "lignes":
+                setattr(bilan, f.name, getattr(bilan, f.name) + getattr(suite, f.name))
     return bilan
 
 

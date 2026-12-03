@@ -9,6 +9,7 @@ Retourne (tier, score, confidence, reason_code) :
 """
 import math
 import re
+from collections import Counter
 from fractions import Fraction
 
 import sympy
@@ -190,10 +191,8 @@ def qcm_credit(correct: set[int], chosen: set[int], n_choices: int = 0,
     « je coche tout » de payer : les cases à laisser vides deviennent alors
     autant de décisions fausses.
 
-    QCM à réponse UNIQUE (`exclusive`) : l'élève ne prend qu'UNE décision — quelle
-    case cocher — donc tout ou rien. Le compter case par case offrirait la moitié
-    des points à qui coche n'importe quoi (les cases qu'il fallait laisser vides
-    le sont toutes, sauf une), ce qui n'a aucun sens sur un choix exclusif.
+    QCM à réponse UNIQUE (`exclusive`) : le point se partage entre les cases
+    cochées. Seule la bonne case rapporte sa part.
 
     `n_choices` inconnu (contrat ancien sans `choices`) : repli sur le comptage
     des seules bonnes réponses, une case cochée à tort en annulant une — on ne
@@ -201,30 +200,12 @@ def qcm_credit(correct: set[int], chosen: set[int], n_choices: int = 0,
     if not correct:
         return 0.0
     if exclusive:
-        return float(chosen == correct)
+        return len(chosen & correct) / max(len(chosen), len(correct))
     if n_choices <= 0:
         hits, wrong = len(chosen & correct), len(chosen - correct)
         return max(0, hits - wrong) / len(correct)
     right = sum(1 for i in range(n_choices) if (i in chosen) == (i in correct))
     return right / n_choices
-
-
-def _grade_matching_per_point(result: dict, grading: dict, expected: dict,
-                              expected_pairs: set, got: set) -> dict:
-    """Relier avec pièges : une décision par point de droite, comme une case de QCM
-    multiple. Un point utile est juste s'il a le bon lien, un piège s'il n'en a
-    aucun. Une copie sans aucun lien vaut zéro : ne rien faire n'est pas répondre."""
-    n_right = len(grading.get("right") or expected.get("right") or [])
-    result["max_score"] = float(n_right)
-    if not got:
-        result.update(tier="A", score=0.0, reason_code="matching_blank")
-        return result
-    wanted = {right: left for left, right in expected_pairs}
-    linked = {right: left for left, right in got}
-    score = float(sum(wanted.get(r) == linked.get(r) for r in range(n_right)))
-    result.update(tier="B", score=score,
-                  reason_code="matching_match" if score >= n_right else "matching_partial")
-    return result
 
 
 def form_matches(answer_form: str | None, raw: str) -> bool | None:
@@ -532,45 +513,27 @@ def grade(expected: dict, grading: dict, ocr_text: str, ocr_confidence: float,
         if selected_pairs is None:
             result.update(tier="D", reason_code="matching_unreadable")
             return result
+        if not selected_pairs:
+            result.update(tier="A", score=0.0, reason_code="matching_blank")
+            return result
         got_pairs = [tuple(p) for p in selected_pairs]
         if len(set(got_pairs)) != len(got_pairs):
             result.update(tier="D", reason_code="matching_ambiguous")
             return result
         got_set = set(got_pairs)
-        # Un point relié par plus de traits que le corrigé n'en prévoit : l'élève
-        # « double » sa réponse pour tenter sa chance. Ses liaisons sont retirées ;
-        # le bon trait ne vaut qu'un demi-point (sinon garder le bon trait coûterait zéro).
-        deg_l, deg_r = {}, {}
-        for a, b in expected_pairs:
-            deg_l[a] = deg_l.get(a, 0) + 1
-            deg_r[b] = deg_r.get(b, 0) + 1
-        got_l, got_r = {}, {}
-        for a, b in got_set:
-            got_l[a] = got_l.get(a, 0) + 1
-            got_r[b] = got_r.get(b, 0) + 1
-        over_l = {a for a, n in got_l.items() if n > deg_l.get(a, 1)}
-        kept = {(a, b) for a, b in got_set if a not in over_l}
-        # côté droit recompté après retrait : un lien déjà annulé à gauche
-        # ne doit pas faire perdre un point voisin resté valide
-        got_r = {}
-        for _a, b in kept:
-            got_r[b] = got_r.get(b, 0) + 1
-        over_r = {b for b, n in got_r.items() if n > deg_r.get(b, 1)}
-        kept = {(a, b) for a, b in kept if b not in over_r}
-        overlinked = kept != got_set
-        # demi-pénalité : le bon trait d'un point doublé vaut la moitié d'un point
-        half_credit = 0.5 * len((got_set - kept) & expected_pairs)
-        got_set = kept
-        if grading.get("scoring") == "per_point":
-            if overlinked:
-                # point sur-relié : ses liens sont retirés, donc faux
-                result = _grade_matching_per_point(result, grading, expected, expected_pairs,
-                                                   got_set or {(-1, -1)})
-                result["reason_code"] = "matching_overlinked"
-                result["score"] = min(result["max_score"], result["score"] + half_credit)
-                return result
-            return _grade_matching_per_point(result, grading, expected, expected_pairs, got_set)
-        score = float(len(got_set & expected_pairs)) + (half_credit if overlinked else 0.0)
+        expected_left = Counter(a for a, _ in expected_pairs)
+        expected_right = Counter(b for _, b in expected_pairs)
+        got_left = Counter(a for a, _ in got_set)
+        left_shares = {a: expected_left.get(a, 1) / n for a, n in got_left.items()
+                       if n > expected_left.get(a, 1)}
+        # Les traits déjà départagés à gauche ne diminuent pas la part d'un
+        # autre trait au même point de droite.
+        got_right = Counter(b for a, b in got_set if a not in left_shares)
+        right_shares = {b: expected_right.get(b, 1) / n for b, n in got_right.items()
+                        if n > expected_right.get(b, 1)}
+        score = sum((left_shares.get(a, right_shares.get(b, 1.0))
+                     for a, b in sorted(got_set & expected_pairs)), 0.0)
+        overlinked = bool(left_shares or right_shares)
         ok = got_set == expected_pairs
         result.update(tier="B", score=score,
                       reason_code=("matching_overlinked" if overlinked else
@@ -620,7 +583,7 @@ def grade(expected: dict, grading: dict, ocr_text: str, ocr_confidence: float,
         correct = set(expected.get("correct", []))
         # choix EXCLUSIF (qcm_single) : posé par le contrat depuis le comptage
         # par case ; les contrats antérieurs se lisent sur le nombre de bonnes
-        # réponses, comme le fait déjà la règle de la double coche juste après.
+        # réponses.
         exclusive = grading.get("exclusive")
         if exclusive is None:
             exclusive = len(correct) == 1
@@ -632,22 +595,14 @@ def grade(expected: dict, grading: dict, ocr_text: str, ocr_confidence: float,
             # copie BLANCHE sur ce QCM : zéro, et surtout pas le crédit des
             # cases « bien laissées vides » — ne rien faire n'est pas répondre.
             result.update(tier="A", score=0.0, reason_code="qcm_blank")
-        elif expected.get("type") == "choice" and len(chosen) > 1 and exclusive:
-            # double coche sur un choix EXCLUSIF -> exception, jamais un choix
-            # arbitraire (§4.3). Sur un QCM multiple, cocher deux cases est une
-            # réponse ordinaire (partiellement fausse), pas une ambiguïté —
-            # même quand une seule des propositions est vraie.
-            result.update(tier="D", reason_code="qcm_double_check")
         else:
-            # crédit PARTIEL, case par case : une seule case ratée ne fait plus
-            # tomber tout le QCM à zéro. Le tier reste A : le comptage des
-            # coches est déterministe, un crédit partiel n'a pas plus besoin de
-            # revue qu'une réponse juste.
             credit = qcm_credit(correct, chosen,
                                 len(grading.get("choices") or []),
                                 exclusive=bool(exclusive))
+            extra_check = exclusive and len(chosen) > len(correct)
             result.update(tier="A", score=max_score * credit,
-                          reason_code="qcm_match" if credit == 1.0
+                          reason_code="qcm_double_check" if extra_check
+                          else "qcm_match" if credit == 1.0
                           else "qcm_partial" if credit else "qcm_wrong")
         return result
 

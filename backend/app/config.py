@@ -75,13 +75,46 @@ class Settings(BaseSettings):
     #   • api : l'ancien chemin DeepSeek (correction_model), gardé en repli.
     # Vaut aussi pour la synthèse de l'appréciation (Claude Haiku par API).
     correction_mode: str = "commande"
+    # Appréciations manuscrites (services.handwritten) : « api » (service
+    # d'écriture manuscrite du dossier ~/handwriting, sur ce Mac seulement) ou
+    # « police » (texte imprimé en rouge). Sans l'API, on l'attend
+    # handwriting_wait_s, puis on retombe sur la police.
+    handwriting_engine: str = "api"
+    handwriting_api_url: str = "http://127.0.0.1:5180"
+    handwriting_style: str = "bic rouge"
+    handwriting_wait_s: int = 900
+    # Rédacteur des appréciations (moteur de cli_llm, effort de `claude -p`). Bancs du
+    # 2026-11-22 (scripts/eval_appreciations.py, juge à l'aveugle) : Haiku en effort high
+    # est au niveau de Sonnet high en texte imprimé, pour environ 5 fois moins cher
+    # (lot de 41 copies : 0,15 $ contre 0,82 $). Haiku sans effort réglé invente : à éviter.
+    appreciation_engine: str = "haiku"
+    appreciation_effort: str = "high"
+    # Secours : une copie (ou un compte rendu) refusée `appreciation_secours_after` fois
+    # est redemandée à ce moteur, au même effort, pour qu'aucune ne reste sans texte.
+    appreciation_secours_engine: str = "sonnet"
+    appreciation_secours_after: int = 2
     # Moteurs de la commande `vague` : modèle passé à `claude -p` (haiku) ou à
     # `codex exec` (luna, terra). L'identifiant de Luna n'est pas encore connu :
     # à régler par MATHPRINT_VAGUE_MODEL_LUNA avant de choisir ce moteur.
     vague_model_haiku: str = "haiku"
+    vague_model_sonnet: str = "sonnet"
     vague_model_luna: str = ""
     vague_model_terra: str = "gpt-6.1-terra"
     vague_timeout_s: int = 300
+    # Assistant de création de sujets (docs/idees/forge-sujets-decisions.md, décisions 8
+    # à 13 bis). Moteurs essayés dans cet ordre ; un moteur dont la fenêtre d'usage est
+    # épuisée passe la main au suivant. Modèles : toujours la dernière version, d'où des
+    # alias de famille (« opus ») plutôt que des identifiants datés.
+    ia_ordre: str = "opus,sol,argon"
+    ia_model_opus: str = "opus"
+    ia_model_sol: str = "gpt-6.1-sol"
+    ia_model_argon: str = "gemini-argon"
+    ia_timeout_s: int = 900
+    # sujets générés par l'IA, par professeur et par semaine (les sujets prêts ne comptent pas)
+    ia_sujets_par_semaine: int = 5
+    # Banque des sujets : un fichier par sujet. Si ce dossier est un dépôt git avec un
+    # dépôt distant, chaque publication y est commitée puis poussée (décision 22).
+    banque_dir: Path | None = None
     claude_model: str = "claude-haiku-4-5-20251001"
     # extraction Sésamaths (lecture fidèle des pages de manuel) : Mistral OCR,
     # moteur de reconnaissance de document dédié (pas un modèle de chat) —

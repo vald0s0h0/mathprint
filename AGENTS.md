@@ -23,19 +23,17 @@ Les scripts se lancent depuis la racine du dépôt avec `backend/.venv/bin/pytho
 Ne modifie pas le code de l'application pendant un run Astra : ton travail est le
 fichier `astra_output.json` du run.
 
-## Commande « forge »
+## Commande « forge » (production de cartes : retirée)
 
-Quand l'utilisateur écrit `forge <programme> <cycle> <cible>` (ex. `forge fr 3e A1.2`,
-`forge ci tle E1.4 --serie D`, `forge fr 3e A1 --problemes`, `forge fr 3e A1.2 --suite`, `forge fr 3e A1.2 --complement 10`,
-`forge fr 3e C1.2 --traces 4`, `forge reprendre`, `forge ecartes fr-3e-A4`), ou demande de
-lancer la pipeline forge :
-
-1. lis **entièrement** `agents/forge/CONSIGNE-EXERCICES.md` ;
-2. lance `prepare`, puis lis les contextes dans l'ordre qu'il affiche ;
-3. suis la procédure de CONSIGNE-EXERCICES.md de bout en bout, jusqu'au bilan final.
-
-Si le programme ou le cycle manque, demande-le avant toute chose. Ne modifie pas le
-code de l'application pendant un run : ton travail est dans les fichiers du run.
+Depuis le 2026-12-03 (docs/idees/forge-sujets-decisions.md, décision 1), aucun exercice
+ne naît plus hors d'un sujet : les professeurs créent leurs sujets dans l'assistant de
+l'application (Sujets → Créer un sujet), qui écrit lui-même les cartes manquantes par
+l'IA en ligne de commande (`backend/app/services/sujets/`) et réutilise les contrôles de
+`agents/forge/` (check, rendu, goldfish, relecture, brouillons). Si l'utilisateur écrit
+`forge <programme> <cycle> <cible>`, rappelle-lui que cette commande est retirée et
+renvoie-le vers l'assistant. Seules restent, pour l'entretien de la banque,
+`forge ecartes [filtre]` (cartes au pouce baissé, procédure dans
+`agents/forge/CONSIGNE-EXERCICES.md`) et `forge lecon` ci-dessous.
 
 ## Commande « forge lecon »
 

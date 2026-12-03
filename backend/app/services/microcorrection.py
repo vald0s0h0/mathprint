@@ -114,7 +114,7 @@ def _select_qcm(item, feedback: dict, chosen: set[int], selection: Selection) ->
     if wrong_chosen:
         selection.option_id = ids[wrong_chosen[0]] if wrong_chosen[0] < len(ids) else None
     extra = len(chosen) - len(correct)
-    if extra > 0 and not policy.get("exclusive"):
+    if extra > 0:
         selection.errors.append((COUNT_EXTRA_CHECK, None))
         selection.text, selection.kind = _combine(extra_checks_text(extra), first.get("text", ""), lines), "count"
     elif extra < 0 and not policy.get("exclusive"):
@@ -323,6 +323,74 @@ def _select_automatic(item, decision, response=None, reading=None) -> Selection 
         selection.text, selection.kind = (feedback.get("fallback") or {}).get("text", ""), "generic"
     selection.errors = [(code, oid) for code, oid in selection.errors if code]
     return selection
+
+
+def diagnoses(item, decision, response=None, reading=None) -> list[dict]:
+    """TOUTES les micro-corrections d'une réponse fausse, pas seulement celle qui est
+    imprimée sous la carte : [{code, texte, source}], sans doublon.
+
+    `source` dit la certitude du diagnostic :
+    - « prevue » : la réponse de l'élève est une fausse réponse prévue par l'exercice
+      (option cochée, lien, valeur) : la cause de l'erreur est CERTAINE ;
+    - « ia » : message ou code d'erreur choisi par le correcteur IA pour CETTE réponse ;
+    - « mesure » : ce que la lecture du tracé a mesuré ;
+    - « professeur » : message écrit par le professeur ;
+    - « comptage » : case ou lien en trop, manquant, non-réponse."""
+    sel = select(item, decision, response, reading)
+    if sel is None:
+        return []
+    policy = item.grading_json or {}
+    feedback = policy.get("feedback") or {}
+    out: list[dict] = []
+
+    def add(code, text, source):
+        text = str(text or "").strip()
+        if not code and not text:
+            return
+        if any(d["texte"] == text and d["code"] == code for d in out):
+            return
+        out.append({"code": code or None, "texte": text, "source": source})
+
+    for code, oid in sel.errors:
+        if code and code.startswith("comptage."):
+            add(code, "", "comptage")
+        elif oid:
+            add(code, _option(feedback, oid).get("text"), "prevue")
+    rtype = item.response_type
+    if not (rtype.startswith("qcm") or rtype in ("checkbox_grid", "matching", "manual_drawing")):
+        if policy.get("comparator") == "table_cells":
+            raw = (reading.raw_json or {}) if reading else {}
+            credits = grader.table_credits(policy, raw.get("cells") or [])
+            positions = [(r, c) for r, row in enumerate(policy.get("cells") or [])
+                         for c, cell in enumerate(row) if not cell.get("given")]
+            for index, text in enumerate(raw.get("cells") or []):
+                if index >= len(positions) or (index < len(credits) and credits[index] == 1.0):
+                    continue
+                wrong = _wrong_answer(feedback, str(text or ""), positions[index])
+                if wrong:
+                    add(wrong.get("error"), wrong.get("text"), "prevue")
+        else:
+            wrong = _wrong_answer(feedback, str((response.final_text if response else "") or ""))
+            if wrong:
+                add(wrong.get("error"), wrong.get("text"), "prevue")
+    for note in ((decision.evidence_json or {}).get("llm") or []):
+        option = _option(feedback, note.get("message_id"))
+        if option.get("text"):
+            add(option.get("error"), option["text"], "ia")
+        written = str(note.get("message_redige") or note.get("message_libre") or "").strip()
+        if written:
+            add(_llm_code(note) or option.get("error"), written, "ia")
+        elif _llm_code(note) and not option.get("text"):
+            add(_llm_code(note), "", "ia")
+    from . import diagnostic
+    for field in ((decision.evidence_json or {}).get(diagnostic.KEY) or {}).get("champs") or []:
+        if isinstance(field, dict) and field.get("code"):
+            add(field["code"], "", "ia")
+    if sel.kind == "measure":
+        add(None, sel.text, "mesure")
+    if sel.kind == "teacher":
+        add(None, sel.text, "professeur")
+    return out
 
 
 def _correct_text(feedback: dict, level: int) -> str:

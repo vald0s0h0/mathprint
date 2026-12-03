@@ -772,3 +772,18 @@ def test_qcm_copy_never_calls_the_correcteur(db, tmp_path, monkeypatch):
 
     assert sent == []                       # aucun appel : tout est lu par CV
     assert db.query(StudentResponse).count() == 1
+
+
+def test_an_illegible_verdict_is_zero_without_review(db):
+    """2026-11-19 : illisible pour le correcteur aussi -> zéro automatique."""
+    item = _item("multiline_text", {"type": "rubric"},
+                 {"comparator": "rubric", "max_score": 1, "bareme_points": 1})
+    task = llm_grader.plan(item, _verdict(0, 1, "llm_pending"), ocr_text="5x gribouillis")
+    decision = GradingDecision(response_id="resp-ill", source="deterministic",
+                               score=0, max_score=1, tier="D",
+                               reason_code="llm_pending", status="review_pending")
+    db.add(decision); db.flush()
+    task.decision_id = decision.id
+    task.fields[0].result = {"verdict": "illisible", "confiance": 0.3, "motif": "rien de lisible"}
+    assert llm_grader._apply(db, task) is False
+    assert (decision.status, decision.score, decision.reason_code) == ("auto", 0, "illegible")

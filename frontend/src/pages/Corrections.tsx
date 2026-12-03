@@ -21,7 +21,7 @@ import ActionsMenu from '../components/ActionsMenu'
 import MathText, { MathAnswer } from '../components/MathText'
 import { type Segment, stepWidths } from '../components/SegmentBar'
 import { type LateJob, lateJobNames } from '../components/LateJobs'
-import ScanLotRow, { type Lot, type LotHandlers, type LotStage, type OcrLocal } from '../components/ScanLotRow'
+import ScanLotRow, { type AppreciationProgress, type Lot, type LotHandlers, type LotStage, type OcrLocal } from '../components/ScanLotRow'
 import PrintButton from '../components/PrintButton'
 import OcrAssistant, { type OcrBatchRef } from '../components/OcrAssistant'
 import FeedbackEditor from '../components/FeedbackEditor'
@@ -46,6 +46,10 @@ type Batch = {
   // élèves jamais revenus à la finalisation (jamais pénalisés, cf. services
   // .pipeline.finalize_batch) — le prof doit savoir combien manquent sur ce sujet
   absent_count: number
+  // appréciations en cours de rédaction (ou en attente de la relève du Mac)
+  appreciations?: AppreciationProgress | null
+  // compte rendu de l'évaluation rédigé (fenêtre Appréciations)
+  compte_rendu?: boolean
   ocr_threshold: number
   segments: Segment[]; created_at: string
   // Enchaînements déposés après la validation : un job par dépôt (services.late_copies)
@@ -56,6 +60,8 @@ type Batch = {
   students?: string[]
   // sujet imprimé recto-verso
   duplex?: boolean
+  /** Le sujet lui-même est recto-verso (`duplex` l'est aussi quand les appréciations vont au verso). */
+  subject_duplex?: boolean
 }
 // une case à corriger d'un tableau / de cases à trous (table_fill, multi_blank) :
 // sa réponse attendue lisible, ce que l'OCR a lu, le crédit calculé par le moteur
@@ -760,6 +766,8 @@ export default function Corrections() {
       stale: b.overlay_stale, rebuilding: b.overlay_rebuilding,
       students: b.students ?? [],
       ocrLocal: b.ocr_local ?? null,
+      appreciations: b.appreciations ?? null,
+      compteRendu: !!b.compte_rendu,
       info: [`${b.page_count} p.`, fmt(b.created_at)].filter(Boolean).join(' · '),
     }
     const late: Lot[] = (b.late_jobs ?? []).map((job) => ({
@@ -1025,7 +1033,9 @@ export default function Corrections() {
                       </Tooltip>
                     )}
                     {b.duplex && (
-                      <Tooltip label="Sujet imprimé en recto-verso">
+                      <Tooltip label={b.subject_duplex === false
+                        ? 'Overlay en recto-verso : les appréciations s’impriment au verso des copies'
+                        : 'Sujet imprimé en recto-verso'}>
                         <Badge size="sm" variant="outline" color="red" tt="none">Recto verso</Badge>
                       </Tooltip>
                     )}

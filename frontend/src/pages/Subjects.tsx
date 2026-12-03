@@ -18,6 +18,7 @@ import GenerationLogModal from '../components/GenerationLogModal'
 import PdfPreviewModal from '../components/PdfPreview'
 import PrintButton from '../components/PrintButton'
 import SubjectWizard, { type WizardClass } from './subjects/SubjectWizard'
+import SujetWizard from './sujets/SujetWizard'
 import { useAppState } from '../state/AppState'
 
 type Cls = WizardClass & {
@@ -38,6 +39,17 @@ type Assessment = {
   overlay_distributed: boolean
   // une correction existe (même bloquée) : le sujet n'est plus supprimable
   has_correction: boolean
+}
+
+type SujetRow = {
+  id: string; title: string; kind: string; status: string; created_at: string; message?: string | null
+  passations: { id: string; class_name: string; status: string }[]
+}
+const SUJET_STATUS: Record<string, { label: string; color: string }> = {
+  draft: { label: 'brouillon', color: 'gray' }, queued: { label: 'en file', color: 'yellow' },
+  writing: { label: 'rédaction…', color: 'orange' }, paused: { label: 'en pause (quota)', color: 'orange' },
+  ready: { label: 'à vérifier', color: 'blue' }, published: { label: 'publié', color: 'green' },
+  failed: { label: 'échec', color: 'red' },
 }
 
 const VARIANT_LABEL: Record<string, string> = {
@@ -68,9 +80,17 @@ export default function Subjects() {
   const { cycle, matches } = useAppState()
   const [params, setParams] = useSearchParams()
 
+  // Nouvel assistant de création de sujets, derrière un interrupteur (décision 80)
+  const [newWizard, setNewWizard] = useState(false)
+  const [sujets, setSujets] = useState<SujetRow[]>([])
+  const [resumeId, setResumeId] = useState<string | null>(null)
+  useEffect(() => {
+    api.get<{ enabled: boolean }>('/api/sujets/enabled').then((x) => setNewWizard(x.enabled)).catch(() => {})
+  }, [])
   const refresh = useCallback(() => {
     api.get<Assessment[]>('/api/assessments').then(setList)
     api.get<Cls[]>('/api/classes').then(setClasses)
+    api.get<SujetRow[]>('/api/sujets').then(setSujets).catch(() => {})
   }, [])
   useEffect(() => {
     refresh()
@@ -174,6 +194,31 @@ export default function Subjects() {
           Créer un sujet
         </Button>
       </Group>
+
+      {newWizard && sujets.some((x) => x.status !== 'published') && (
+        <Card withBorder padding="sm">
+          <Text fw={600} size="sm" mb={6}>Sujets en préparation</Text>
+          <Stack gap={4}>
+            {sujets.filter((x) => x.status !== 'published').slice(0, 8).map((x) => (
+              <Group key={x.id} justify="space-between" wrap="nowrap">
+                <Group gap={8} wrap="nowrap" style={{ minWidth: 0 }}>
+                  <Badge size="sm" variant="dot" color={SUJET_STATUS[x.status]?.color ?? 'gray'}>{SUJET_STATUS[x.status]?.label ?? x.status}</Badge>
+                  <Text size="sm" truncate>{x.title}</Text>
+                  {x.message && <Text size="xs" c="dimmed" truncate>{x.message}</Text>}
+                </Group>
+                <Group gap={4} wrap="nowrap">
+                  <Button size="xs" variant="light" onClick={() => { setResumeId(x.id); setWizardOpen(true) }}>
+                    {x.status === 'ready' ? 'Vérifier et valider' : x.status === 'draft' ? 'Reprendre' : 'Suivre'}</Button>
+                  {['draft', 'ready', 'failed', 'paused'].includes(x.status) && (
+                    <Button size="xs" variant="subtle" color="red" onClick={async () => {
+                      try { await api.del(`/api/sujets/${x.id}`); refresh() } catch (e) { notifications.show({ color: 'red', message: (e as Error).message }) }
+                    }}><Trash2 size={14} /></Button>)}
+                </Group>
+              </Group>
+            ))}
+          </Stack>
+        </Card>
+      )}
 
       {groups.length === 0 && (
         <Card withBorder padding="xl">
@@ -336,8 +381,13 @@ export default function Subjects() {
       <GenerationLogModal assessmentId={logAssessment?.id ?? null}
         title={logAssessment?.title} onClose={() => setLogAssessment(null)} />
 
-      <SubjectWizard opened={wizardOpen} classes={cycleClasses}
-        onClose={() => setWizardOpen(false)} onCreated={refresh} />
+      {newWizard ? (
+        <SujetWizard opened={wizardOpen} classes={cycleClasses} resumeId={resumeId}
+          onClose={() => { setWizardOpen(false); setResumeId(null) }} onCreated={refresh} />
+      ) : (
+        <SubjectWizard opened={wizardOpen} classes={cycleClasses}
+          onClose={() => setWizardOpen(false)} onCreated={refresh} />
+      )}
     </Stack>
   )
 }

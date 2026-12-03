@@ -47,8 +47,13 @@ def class_gradebook(
     if not school_class or school_class.archived_at is not None:
         raise HTTPException(404, "Classe inconnue")
 
-    students = (db.query(Student).filter_by(class_id=class_id, active=True)
-                .order_by(Student.order_index, Student.id).all())
+    # Les élèves partis en cours d'année gardent leurs notes : ils restent dans le
+    # carnet, après la classe actuelle, sans case pour les devoirs postérieurs
+    # à leur départ.
+    students = (db.query(Student).filter(Student.class_id == class_id)
+                .filter((Student.active.is_(True)) | (Student.left_at.is_not(None)))
+                .order_by(Student.active.desc(), Student.order_index, Student.id).all())
+    left_at = {student.id: student.left_at for student in students if not student.active}
     student_ids = [student.id for student in students]
 
     # Un sujet devient une colonne lorsqu'au moins une copie a été consolidée.
@@ -105,6 +110,10 @@ def class_gradebook(
     for copy in absent_copies:
         if copy.assessment_id not in allowed_ids or copy.student_id not in values:
             continue
+        gone = left_at.get(copy.student_id)
+        if gone and (assessments_by_id[copy.assessment_id].scheduled_at
+                     or assessments_by_id[copy.assessment_id].created_at) >= gone:
+            continue                      # parti avant le devoir : pas une absence
         values[copy.student_id].setdefault(copy.assessment_id, {
             "note": None,
             "note_raw": None,
@@ -174,11 +183,18 @@ def class_gradebook(
                 value["level_delta"] = 1 if difference > 0 else -1 if difference < 0 else 0
         previous_levels[row.student_id] = row.level
 
+    # un élève parti sans aucune note n'a rien à montrer dans le carnet
+    students = [student for student in students if student.active or values.get(student.id)]
+    values = {student.id: values[student.id] for student in students}
     return {
         "class": {"id": school_class.id, "name": school_class.name,
                   "grade_level": school_class.grade_level},
         "students": [{"id": student.id, "name": student.name,
-                      "order_index": student.order_index} for student in students],
+                      "order_index": student.order_index,
+                      "arrived_at": student.arrived_at.date().isoformat() if student.arrived_at else None,
+                      "left_at": (student.left_at.date().isoformat()
+                                  if student.left_at and not student.active else None)}
+                     for student in students],
         "assessments": [{
             "id": assessment.id, "title": assessment.title, "type": assessment.type,
             "note_base": scoring.assessment_note_base(assessment),

@@ -492,3 +492,27 @@ def test_pending_autonomous_invitations_are_listed_and_renewable(env):
     new = renewed.json()['path'].split('invitation=')[1]
     assert client.post('/api/auth/invitation/check', json={'token': new}).json()['service_mode'] == 'autonomous'
     assert client.post('/api/admin/users/autonomous-teachers', headers=tokens['corrector'], json={'name': 'X'}).status_code == 403
+
+
+def test_dashboard_flags_compte_rendu_of_finished_lot(env, monkeypatch, tmp_path):
+    """Atelier : un lot terminé annonce son compte rendu pour le menu ⋮ du suivi."""
+    from app.config import settings
+    monkeypatch.setattr(settings, 'data_dir', tmp_path)
+    client, factory, tokens, year = env
+    _, tid, cid, _, _ = create_teacher_class(env)
+    with factory() as db:
+        ids = {}
+        for title in ('done', 'done_bare', 'correcting'):
+            a = Assessment(class_id=cid, teacher_profile_id=tid, title=title, status='printed')
+            db.add(a); db.flush(); ids[title] = a.id
+            db.add(ScanBatch(assessment_id=a.id, status='overlay_ready', overlay_printed=title != 'correcting',
+                             overlay_distributed=title != 'correcting'))
+        db.commit()
+    for title in ('done', 'correcting'):
+        out = settings.data_dir / 'assessments' / ids[title] / 'overlays'
+        out.mkdir(parents=True, exist_ok=True); (out / 'bilan_classe.pdf').write_bytes(b'%PDF-1.4')
+    rows = {a['title']: a for a in client.get('/api/operations/dashboard', headers=tokens['corrector']).json()['assessments']}
+    assert rows['done']['stage'] == 'complete' and rows['done']['compte_rendu']
+    assert not rows['done_bare']['compte_rendu'] and not rows['done']['feuilles']
+    # Le compte rendu n'est proposé qu'une fois la correction finie.
+    assert rows['correcting']['stage'] == 'overlay' and not rows['correcting']['compte_rendu']

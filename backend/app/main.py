@@ -1,3 +1,4 @@
+import logging
 import traceback as _traceback
 
 from fastapi import FastAPI, Request
@@ -9,7 +10,7 @@ from .db import Base, SessionLocal, engine, run_migrations
 from .routers import (
     assessments, auth, connectors, content, data_admin, forge_docs, grades,
     indigo as indigo_router, misc, org, printing, scans, setup, students, system,
-    users_admin, operations, ocr_worker, slideshow,
+    users_admin, operations, ocr_worker, slideshow, sujets as sujets_router,
 )
 from .seed import seed
 from .services import errorlog, indigo, job_worker, mail_intake, scan_originals
@@ -29,7 +30,7 @@ for r in (setup.router, auth.router, org.router, assessments.router, scans.route
           students.router, misc.router, printing.router, system.router,
           connectors.router, content.router, data_admin.router, grades.router,
           indigo_router.router, users_admin.router, operations.router,
-          ocr_worker.router, forge_docs.router, slideshow.router):
+          ocr_worker.router, forge_docs.router, slideshow.router, sujets_router.router):
     app.include_router(r)
 
 
@@ -77,6 +78,9 @@ def startup():
         from .services.ci_curriculum import seed_ci_curriculum
         seed_ci_curriculum(db)   # référentiels ivoiriens (data/competencies_ci.json)
         indigo.seed_published(db)   # exercices Indigo publiés -> banque (tous déploiements)
+        from .services.sujets import bank as sujets_bank, worker as sujets_worker
+        sujets_bank.seed_all(db)    # sujets publiés (un fichier par sujet) -> banque, après le semis
+        sujets_worker.resume(db)    # sujet coupé en pleine écriture : repris à sa dernière étape
         job_worker.resume_stuck_jobs(db)
         indigo.resume_stuck(db)
         scans.fail_interrupted_sandbox_jobs(db)
@@ -85,6 +89,8 @@ def startup():
         db.close()
     scan_originals.prune()      # scans déposés : conservés 30 jours, pas plus
     job_worker.start_worker()
+    from .services.sujets import worker as sujets_worker
+    sujets_worker.start()       # file de l'assistant de création de sujets (IA en ligne de commande)
     indigo.start_worker()
     mail_intake.start_worker()
     from .services import ocr_queue
@@ -93,6 +99,14 @@ def startup():
     ocr_cascade.start_worker()       # fusion, Mathpix en dernier recours, reprise des lots
     from .services import card_warm
     card_warm.start_worker()   # aperçus de cartes pré-rendus, en pause pendant une correction
+    from .services import appreciation_job
+    db = SessionLocal()
+    try:
+        appreciation_job.resume_interrupted(db)   # rédaction coupée par un redémarrage (Mac)
+    except Exception:
+        logging.getLogger(__name__).exception("Reprise des appréciations")
+    finally:
+        db.close()
 
 
 @app.get("/api/health")

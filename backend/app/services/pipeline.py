@@ -166,9 +166,8 @@ def _recognized_answer_issue(item: CopyItem, *, selected: list[int] | None,
         valid = all(isinstance(p, (list, tuple)) and len(p) == 2 for p in selected_pairs)
         if not valid:
             return "matching_reading_mismatch"
-        left_seen = [p[0] for p in selected_pairs]
-        right_seen = [p[1] for p in selected_pairs]
-        if (len(set(left_seen)) != len(left_seen) or len(set(right_seen)) != len(right_seen)
+        # Un point peut être partagé par plusieurs liaisons distinctes.
+        if (len({tuple(p) for p in selected_pairs}) != len(selected_pairs)
                 or any(p[0] not in left_ids or p[1] not in right_ids for p in selected_pairs)):
             return "matching_reading_mismatch"
     return None
@@ -305,6 +304,13 @@ def _decide_existing(db: Session, *, resp: StudentResponse, item: CopyItem,
     else:
         verdict = grader.grade(expected, gpolicy, ocr_text, conf, selected,
                                cell_texts=cell_texts, selected_pairs=selected_pairs)
+
+    # Réponse écrite sans rien de lisible (« ? », « ~~ ») que le comparateur n'a
+    # pas su analyser : zéro automatique, comme une réponse vide (décision du
+    # 2026-11-19 : vide et illisible ne vont plus au professeur).
+    if (verdict["tier"] == "D" and verdict["reason_code"] in llm_grader.UNDECIDED_REASONS
+            and llm_grader.answer_shape(ocr_text or "") == llm_grader.ILLEGIBLE):
+        verdict = {**verdict, "tier": "A", "score": 0.0, "reason_code": "illegible"}
 
     task = None
     if queue is not None:
@@ -452,7 +458,7 @@ def copy_is_blank(db: Session, copy: Copy) -> bool:
         if not response or not reading or reading.confidence < ocr_confidence_threshold(db):
             return False
         raw = reading.raw_json or {}
-        if raw.get("force_manual"):
+        if raw.get("force_manual") or raw.get("unreadable"):
             return False
         if item.response_type.startswith("qcm"):
             if response.selected_choices: return False
@@ -467,6 +473,19 @@ def copy_is_blank(db: Session, copy: Copy) -> bool:
         elif (response.final_text or reading.text or reading.latex or "").strip():
             return False
     return True
+
+
+def _structured_max_score(item: CopyItem) -> int | None:
+    grading = item.grading_json or {}
+    comparator = grading.get("comparator")
+    if comparator == "table_cells":
+        return len(grader.fillable_cells(grading))
+    if comparator == "grid":
+        return len(grading.get("rows") or [])
+    if comparator == "matching":
+        expected = item.expected_json or {}
+        return len({tuple(pair) for pair in expected.get("pairs") or []})
+    return None
 
 
 def grade_stored_responses(db: Session, batch: ScanBatch) -> int:
@@ -498,6 +517,14 @@ def grade_stored_responses(db: Session, batch: ScanBatch) -> int:
                 db.add(decision)
                 db.flush()
                 db.add(ManualReview(decision_id=decision.id, category="ocr_ambigu"))
+                continue
+            if "zone" in raw.get("unreadable", []):
+                max_score = _structured_max_score(item) or (item.grading_json or {}).get("max_score", 1)
+                safe_max = float(max_score) if _finite_at_least(max_score, 0) else 1.0
+                db.add(GradingDecision(response_id=resp.id, source="teacher",
+                    score=0, max_score=safe_max or 1.0,
+                    confidence=1.0, tier="D", reason_code="teacher_ocr_unreadable",
+                    status="validated", evidence_json={}))
                 continue
             cells = raw.get("cells") if item.response_type in ("table_fill", "multi_blank") else None
             selected = resp.selected_choices if (item.response_type.startswith("qcm")
@@ -1176,14 +1203,7 @@ def audit_automatic_decisions(db: Session, assessment_id: str) -> int:
 
         # Les comparateurs à plusieurs unités doivent être notés sur leur
         # cardinalité réelle, jamais sur un ancien max_score arbitraire.
-        comparator = (item.grading_json or {}).get("comparator")
-        canonical_max = None
-        if comparator == "table_cells":
-            canonical_max = len(grader.fillable_cells(item.grading_json or {}))
-        elif comparator == "grid":
-            canonical_max = len((item.grading_json or {}).get("rows") or [])
-        elif comparator == "matching":
-            canonical_max = len((item.expected_json or {}).get("pairs") or [])
+        canonical_max = _structured_max_score(item)
         if (issue is None and canonical_max is not None
                 and abs(float(decision.max_score or 0) - canonical_max) > 1e-9):
             issue = "grading_scale_mismatch"
@@ -1973,6 +1993,14 @@ def build_overlays(db: Session, batch: ScanBatch) -> str:
         _publish(overlay_file(assessment.id, wave), lambda p, pages=wave_pages: render_overlay(
             p, copies_annotations=pages, color=color))
     path = overlay_file(assessment.id, 0)
+    # Appréciations manuscrites (verso, feuilles séparées, bilan de classe), quand
+    # le professeur les a demandées : jamais bloquantes pour l'overlay.
+    try:
+        from . import handwritten
+        handwritten.publish(db, assessment, copies)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Appréciations manuscrites non rendues pour %s", assessment.id)
     # Un overlay régénéré APRÈS affinage remplace une impression devenue fausse :
     # l'étape repasse « à imprimer ». Rendu initial ou simple relance : inchangé.
     previous_rev = (db.query(ScanBatch.overlay_rev).filter(ScanBatch.id == batch.id)

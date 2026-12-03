@@ -1,0 +1,10 @@
+{"kind": "examen", "program": "fr", "grade": "3e", "label": "Brevet",
+ "source": "Épreuve de mathématiques du diplôme national du brevet (structure à confirmer)",
+ "duree_min": 120, "points": 20,
+ "roles": [
+  {"role": "automatismes", "label": "Automatismes", "points": 4, "size": "M", "level": 1, "modes": ["cv", "ocr1"], "contexte": false},
+  {"role": "exercice", "label": "Exercice", "points": 4, "size": "M", "level": 2, "modes": ["ocr1", "cv"], "contexte": false},
+  {"role": "exercice", "label": "Exercice", "points": 4, "size": "L", "level": 2, "modes": ["ocr1", "ocrn"], "contexte": true},
+  {"role": "exercice", "label": "Exercice", "points": 4, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": true},
+  {"role": "probleme", "label": "Problème", "points": 4, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": true}
+ ]}

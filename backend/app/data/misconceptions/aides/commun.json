@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "subject": "commun",
+  "description": "Aide-mémoires des habitudes de réponse (comptage.*), communes à toutes les matières. Mêmes règles que math.json. Les indices de vraisemblance des cartes (indice.<famille>, services.answer_hints) y ont aussi le leur.",
+  "aides": {
+    "comptage.non_reponse": {"libelle": "Non réponse", "regle": "Une case laissée vide ne rapporte jamais rien.", "astuce": "Note toujours une piste, même un début de calcul.", "verifier": "Avant de rendre, repasse sur chaque case vide."},
+    "comptage.cases_manquantes": {"libelle": "Cases manquantes", "regle": "Chaque case attend une réponse, même celles du milieu d'un tableau.", "astuce": "Remplis les cases dans l'ordre, sans en sauter.", "verifier": "Compte les cases remplies avant de rendre."},
+    "comptage.trop_de_cases": {"libelle": "Trop de cases cochées", "regle": "On coche seulement le nombre de cases demandé par la consigne.", "astuce": "Souligne dans la consigne combien de réponses sont attendues.", "verifier": "Compte tes coches avant de rendre."},
+    "comptage.trop_de_liens": {"libelle": "Trop de liaisons", "regle": "Un point ne se relie qu'au nombre de points demandé.", "astuce": "Lis la consigne avant de relier, un trait en trop fait perdre la liaison.", "verifier": "Compte les traits qui partent de chaque point."},
+    "comptage.liens_manquants": {"libelle": "Liaisons manquantes", "regle": "Chaque point de gauche attend sa liaison.", "astuce": "Relie d'abord ce dont tu es sûr, puis cherche les autres.", "verifier": "Vérifie qu'aucun point de gauche n'est resté seul."},
+    "indice.echelle": {"libelle": "Puissance de dix", "regle": "Un résultat dix ou cent fois trop grand vient souvent d'une virgule ou d'une conversion.", "astuce": "Avant de calculer, estime le résultat avec des nombres ronds.", "verifier": "Compare ton résultat à ton estimation, ils doivent être du même ordre."},
+    "indice.signe": {"libelle": "Signe", "regle": "Le signe d'un résultat se décide avant le calcul.", "astuce": "Pose-toi d'abord la question, positif ou négatif, puis calcule.", "verifier": "Relis le signe de ton résultat à la fin."},
+    "indice.arrondi": {"libelle": "Arrondi", "regle": "On arrondit seulement à la fin, à la précision demandée.", "astuce": "Garde tous les chiffres pendant le calcul, arrondis au dernier moment.", "verifier": "Relis la précision demandée, dixième ou centième."},
+    "indice.recopie": {"libelle": "Recopie", "regle": "Une réponse se calcule, elle ne se recopie pas depuis l'énoncé.", "astuce": "Si ta réponse est un nombre de l'énoncé, méfie-toi.", "verifier": "Vérifie que ton résultat vient bien d'un calcul écrit."},
+    "indice.operation": {"libelle": "Opération", "regle": "L'opération se choisit d'après la situation.", "astuce": "Raconte la situation avec des petits nombres, puis garde la même opération.", "verifier": "Ton résultat doit être plus grand ou plus petit que les données, selon la situation."},
+    "indice.impossible": {"libelle": "Valeur impossible", "regle": "Une longueur, une durée ou un prix ne peut pas être négatif ou absurde.", "astuce": "Imagine la situation réelle avec ta réponse.", "verifier": "Avant de rendre, demande-toi si ta réponse est possible dans la vraie vie."},
+    "indice.grandeur": {"libelle": "Ordre de grandeur", "regle": "Un résultat se contrôle par un ordre de grandeur.", "astuce": "Arrondis les données, calcule de tête, compare.", "verifier": "Si ton résultat est très loin de ton estimation, refais le calcul."},
+    "indice.unite": {"libelle": "Unité", "regle": "Une grandeur s'écrit avec l'unité demandée.", "astuce": "Souligne l'unité demandée dans la question.", "verifier": "Relis l'unité de ta réponse avant de rendre."},
+    "indice.inverse": {"libelle": "Rapport inversé", "regle": "Dans un rapport, l'ordre compte, le haut et le bas ne s'échangent pas.", "astuce": "Dis le rapport en mots, ce que je cherche sur ce que je connais.", "verifier": "Vérifie avec des petits nombres si ton rapport donne le bon sens."}
+  }
+}

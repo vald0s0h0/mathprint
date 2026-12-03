@@ -19,7 +19,8 @@ type GradeValue = {
 }
 type Gradebook = {
   class: ClassChoice
-  students: { id: string; name: string; order_index: number }[]
+  // left_at : élève parti en cours d'année, gardé en fin de carnet pour ses notes
+  students: { id: string; name: string; order_index: number; arrived_at: string | null; left_at: string | null }[]
   assessments: {
     id: string; title: string; type: 'control' | 'training'
     note_base: number; pronote_entered: boolean; created_at: string
@@ -85,7 +86,8 @@ export default function Grades() {
 
   async function copyAssessment(assessmentId: string) {
     if (!gradebook) return
-    const content = gradebook.students.map((student) => {
+    // ordre de la liste de classe actuelle (Pronote) : sans les élèves partis
+    const content = gradebook.students.filter((student) => !student.left_at).map((student) => {
       const value = gradebook.values[student.id]?.[assessmentId]
       if (value?.absent) return 'Abs'
       return value?.note != null ? formatNote(value.note) : ''
@@ -216,11 +218,15 @@ export default function Grades() {
                         <Table.Td ta="center"
                           style={{ position: 'sticky', left: 0, zIndex: 2,
                             background: 'var(--mantine-color-body)' }}>
-                          <Text size="xs" c="dimmed">{index + 1}</Text>
+                          <Text size="xs" c="dimmed">{student.left_at ? "" : index + 1}</Text>
                         </Table.Td>
                         <Table.Td style={{ position: 'sticky', left: 42, zIndex: 2,
                           background: 'var(--mantine-color-body)' }}>
-                          <Text size="sm" fw={550} truncate>{student.name}</Text>
+                          {student.left_at ? (
+                            <Tooltip label={`Parti(e) le ${student.left_at.split('-').reverse().join('/')} — notes conservées`}>
+                              <Text size="sm" c="dimmed" fs="italic" truncate>{student.name}</Text>
+                            </Tooltip>
+                          ) : <Text size="sm" fw={550} truncate>{student.name}</Text>}
                         </Table.Td>
                         {gradebook.assessments.map((assessment) => {
                           const value = gradebook.values[student.id]?.[assessment.id]

@@ -485,6 +485,8 @@ def generate_assessment_job(db: Session, assessment: Assessment,
         # même exercice, l'élève ne doit pas le voir deux fois (cf.
         # distribution.exercise_identity)
         picked_keys: set[str] = set()
+        # un même guide n'est imprimé qu'une fois par copie (assistant de sujets, décision 49)
+        printed_guides: set[str] = set()
 
         def _add_item(seq: int, comp_id: str, item_seed: int,
                       filler: bool = False, level: int | None = None,
@@ -566,6 +568,12 @@ def generate_assessment_job(db: Session, assessment: Assessment,
             # (kind_counts), donc pas de bucket à décrémenter si retirées.
             bucket = None if filler else distribution.exercise_bucket(row)
             mode, has_guide, guided = _guide_for(row)
+            if blueprint.get("sujet_id") and mode == pdfgen.GUIDES_INCLUDE:
+                from .manual_subject import guide_keys
+                keys = guide_keys(row)
+                if keys and keys <= printed_guides:
+                    mode, guided = pdfgen.GUIDES_NONE, False
+                printed_guides.update(keys)
 
             render = build_render_item(
                 db, row=row, copy_id=copy.id, catalog_id=catalog_ref(comp_id).id,

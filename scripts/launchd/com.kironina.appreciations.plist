@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Appréciations demandées sur le NAS (menu du lot « Appréciations… ») : le Mac relève
+     la file toutes les cinq minutes, les fait rédiger par claude -p (Haiku, réglage
+     MATHPRINT_APPRECIATION_ENGINE / _EFFORT), écrire à la main par l'API de
+     ~/handwriting, puis les renvoie au NAS (docs/vague.md). Rien en attente : un
+     simple export SSH, sans appel au modèle.
+     Installation :
+       cp scripts/launchd/com.kironina.appreciations.plist ~/Library/LaunchAgents/
+       launchctl load ~/Library/LaunchAgents/com.kironina.appreciations.plist
+     Mac en veille : launchd relance la relève au réveil. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.kironina.appreciations</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/etiennefabre/MathPrint/backend/.venv/bin/python</string>
+    <string>/Users/etiennefabre/MathPrint/backend/scripts/vague.py</string>
+    <string>apprecier</string>
+    <string>--nas</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/etiennefabre/MathPrint/backend</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/etiennefabre/Library/Logs/kironina-appreciations.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/etiennefabre/Library/Logs/kironina-appreciations.log</string>
+</dict>
+</plist>

@@ -1,6 +1,6 @@
 """Appel d'un LLM en ligne de commande, sur abonnement (plan forge2 §10.2).
 
-Sert la commande `vague` (scripts/vague.py) : Haiku par `claude -p`, Luna ou
+Sert la commande `vague` (scripts/vague.py) : Haiku ou Sonnet par `claude -p`, Luna ou
 Terra par `codex exec`. Même protocole que le lecteur Goldfish
 (agents/forge/goldfish.py), sans image : aucun outil, aucun serveur MCP, un
 dossier vide comme répertoire de travail, et les clés d'API retirées de
@@ -21,10 +21,17 @@ from pathlib import Path
 
 from ..config import settings
 
-ENGINES = ("haiku", "luna", "terra")
+ENGINES = ("haiku", "sonnet", "luna", "terra")
+CLAUDE_ENGINES = ("haiku", "sonnet")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _JSON_RE = re.compile(r"[\{\[]", re.DOTALL)
 # fenêtre d'usage épuisée : la vague s'arrête au lieu d'échouer paquet par paquet
 _LIMIT_RE = re.compile(r"usage limit|limit reached|hit your (usage )?limit|rate.?limit|quota", re.I)
+
+
+# Consommation de chaque appel claude -p (coût au tarif de l'API, jetons) : relevée par
+# les bancs d'essai (scripts/eval_appreciations.py) ; bornée pour ne pas grossir.
+USAGE: list[dict] = []
 
 
 class CliError(RuntimeError):
@@ -39,12 +46,12 @@ class CliError(RuntimeError):
 def engine_cli(engine: str) -> tuple[str, str]:
     """(cli, modèle) d'un moteur de la commande."""
     if engine not in ENGINES:
-        raise CliError(f"moteur inconnu : {engine} (haiku, luna ou terra)", stop=True)
+        raise CliError(f"moteur inconnu : {engine} ({', '.join(ENGINES)})", stop=True)
     model = getattr(settings, f"vague_model_{engine}") or ""
     if not model:
         raise CliError(f"identifiant du modèle {engine} non réglé "
                        f"(MATHPRINT_VAGUE_MODEL_{engine.upper()})", stop=True)
-    return ("claude" if engine == "haiku" else "codex"), model
+    return ("claude" if engine in CLAUDE_ENGINES else "codex"), model
 
 
 def _version(path: str) -> tuple[int, ...]:
@@ -71,6 +78,10 @@ def codex_binary() -> str | None:
     return os.environ.get("CODEX_BIN") or shutil.which("codex")
 
 
+def gemini_binary() -> str | None:
+    return os.environ.get("GEMINI_BIN") or shutil.which("gemini")
+
+
 def clean_env() -> dict:
     env = dict(os.environ)
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"):
@@ -90,12 +101,13 @@ def parse(text: str):
         raise CliError(f"JSON illisible : {exc}") from exc
 
 
-def _run(cmd: list[str], stdin: str, cwd: str) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], stdin: str, cwd: str, timeout: int | None = None) -> subprocess.CompletedProcess:
+    timeout = timeout or settings.vague_timeout_s
     try:
         return subprocess.run(cmd, input=stdin, capture_output=True, text=True,
-                              env=clean_env(), cwd=cwd, timeout=settings.vague_timeout_s)
+                              env=clean_env(), cwd=cwd, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise CliError(f"délai dépassé ({settings.vague_timeout_s} s)") from exc
+        raise CliError(f"délai dépassé ({timeout} s)") from exc
     except OSError as exc:
         raise CliError(f"lancement impossible : {exc}", stop=True) from exc
 
@@ -105,7 +117,7 @@ def _failed(name: str, proc: subprocess.CompletedProcess) -> CliError:
     return CliError(f"{name} code {proc.returncode} : {tail}", stop=bool(_LIMIT_RE.search(tail)))
 
 
-def _ask_claude(model: str, system: str, text: str):
+def _ask_claude(model: str, system: str, text: str, effort: str = "", timeout: int | None = None):
     binary = claude_binary()
     if not binary:
         raise CliError("`claude` introuvable.", stop=True)
@@ -113,8 +125,12 @@ def _ask_claude(model: str, system: str, text: str):
            "--system-prompt", system, "--tools", "",
            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
            "--setting-sources", "", "--no-session-persistence"]
+    if effort:
+        if effort not in EFFORTS:
+            raise CliError(f"effort inconnu : {effort} ({', '.join(EFFORTS)})", stop=True)
+        cmd += ["--effort", effort]
     with tempfile.TemporaryDirectory() as empty:
-        proc = _run(cmd, text, empty)
+        proc = _run(cmd, text, empty, timeout)
     if proc.returncode != 0:
         raise _failed("claude", proc)
     for line in reversed((proc.stdout or "").splitlines()):
@@ -124,26 +140,73 @@ def _ask_claude(model: str, system: str, text: str):
             continue
         if isinstance(event, dict) and event.get("type") == "result":
             result = str(event.get("result") or "")
+            USAGE.append({"model": model, "effort": effort,
+                          "cost_usd": event.get("total_cost_usd"),
+                          "usage": event.get("usage") or {},
+                          "duration_ms": event.get("duration_ms")})
+            del USAGE[:-500]
             if event.get("is_error"):
                 raise CliError(f"claude : {result[:400]}", stop=bool(_LIMIT_RE.search(result)))
             return parse(result)
     raise CliError("claude n'a rendu aucun résultat (version trop ancienne ?)")
 
 
-def _ask_codex(model: str, system: str, text: str):
+def _ask_codex(model: str, system: str, text: str, timeout: int | None = None):
     binary = codex_binary()
     if not binary:
         raise CliError("`codex` introuvable.", stop=True)
     with tempfile.TemporaryDirectory() as empty:
         cmd = [binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
                "-C", empty, "--model", model, "--", "-"]
-        proc = _run(cmd, f"{system}\n\n{text}", empty)
+        proc = _run(cmd, f"{system}\n\n{text}", empty, timeout)
     if proc.returncode != 0:
         raise _failed("codex", proc)
+    USAGE.append({"model": model, "usage": {}, "chars_in": len(system) + len(text),
+                  "chars_out": len(proc.stdout or "")})
+    del USAGE[:-500]
     return parse(proc.stdout)
 
 
-def ask(engine: str, system: str, text: str):
-    """Un appel neuf et court, sans outil. Rend le JSON reçu (non validé)."""
+def _ask_gemini(model: str, system: str, text: str, timeout: int | None = None):
+    """Gemini en ligne de commande, sans outil : la consigne passe par l'entrée
+    standard. Non essayé sur le Mac de développement (gemini n'y est pas installé)."""
+    binary = gemini_binary()
+    if not binary:
+        raise CliError("`gemini` introuvable.", stop=True)
+    with tempfile.TemporaryDirectory() as empty:
+        cmd = [binary, "--model", model, "--output-format", "json",
+               "--prompt", "Réponds à la demande reçue sur l'entrée standard."]
+        proc = _run(cmd, f"{system}\n\n{text}", empty, timeout)
+    if proc.returncode != 0:
+        raise _failed("gemini", proc)
+    out = proc.stdout or ""
+    try:
+        wrapper = json.loads(out)
+        if isinstance(wrapper, dict) and "response" in wrapper:
+            out = str(wrapper.get("response") or "")
+            USAGE.append({"model": model, "usage": wrapper.get("stats") or {}})
+            del USAGE[:-500]
+    except json.JSONDecodeError:
+        pass
+    return parse(out)
+
+
+def ask_cli(cli: str, model: str, system: str, text: str, *, effort: str = "",
+            timeout: int | None = None):
+    """Un appel neuf à un moteur donné par sa ligne de commande et son modèle."""
+    if cli == "claude":
+        return _ask_claude(model, system, text, effort, timeout)
+    if cli == "codex":
+        return _ask_codex(model, system, text, timeout)
+    if cli == "gemini":
+        return _ask_gemini(model, system, text, timeout)
+    raise CliError(f"ligne de commande inconnue : {cli}", stop=True)
+
+
+def ask(engine: str, system: str, text: str, *, effort: str = ""):
+    """Un appel neuf et court, sans outil. Rend le JSON reçu (non validé).
+    `effort` : niveau de réflexion de `claude -p` (ignoré par codex)."""
     cli, model = engine_cli(engine)
-    return (_ask_claude if cli == "claude" else _ask_codex)(model, system, text)
+    if cli == "claude":
+        return _ask_claude(model, system, text, effort)
+    return _ask_codex(model, system, text)

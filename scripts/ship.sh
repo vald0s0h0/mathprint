@@ -55,6 +55,9 @@ nas() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$NAS_HOST" "$@"; }
 # Nombre de corrections ou générations en cours sur le NAS (échoue si injoignable).
 SQL="SELECT (SELECT count(*) FROM scan_batches WHERE status IN ('uploaded','split','identified','registered','cropped','ocr_complete','ocr_confirmed') AND error IS NULL AND created_at > now() - interval '3 hours') + (SELECT count(*) FROM jobs WHERE status IN ('pending','running') AND coalesce(updated_at, created_at) > now() - interval '30 minutes')"
 nas_busy() { nas "$DOCKER exec mathprint-db-1 psql -U mathprint -d mathprint -tAc \"$SQL\"" 2>/dev/null | tr -d '[:space:]'; }
+# Sujets publiés sur le NAS et pas encore poussés dans le dépôt de la banque : une nouvelle
+# image ne les perd pas (ils vivent sur le volume), mais ils ne sont pas encore partagés.
+nas_banque_pending() { nas "$DOCKER exec mathprint-api-1 sh -c 'cat \"\${MATHPRINT_BANQUE_DIR:-/data/banque}/.a_pousser.json\" 2>/dev/null || echo []'" 2>/dev/null | tr -d '[:space:]'; }
 
 # État du workflow deploy.yml pour le commit HEAD : none | <status>:<conclusion>.
 # Dépôt privé : exporter GITHUB_TOKEN (jeton avec accès en lecture aux Actions).
@@ -128,6 +131,11 @@ if busy=$(nas_busy); then
     echo "⚠ $busy traitement(s) en cours, poussé quand même (--force)."
   else
     echo "Aucun traitement en cours."
+  fi
+  pending=$(nas_banque_pending || echo "[]")
+  if [ -n "$pending" ] && [ "$pending" != "[]" ]; then
+    [ "$force" = 1 ] || die "Banque : des sujets publiés sur le NAS attendent d'être poussés dans git ($pending). Vérifie le dépôt de la banque, ou --force."
+    echo "⚠ Banque : sujets en attente de poussée ($pending), déployé quand même (--force)."
   fi
 else
   [ "$force" = 1 ] || die "NAS injoignable (Tailscale actif ?). Relance avec --force pour pousser sans contrôle."

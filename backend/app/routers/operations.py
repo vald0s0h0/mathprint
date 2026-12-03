@@ -13,6 +13,7 @@ from ..models import (School, SchoolProgram, Country, Program, Subject, Curricul
     TeacherProfile, TeacherSchool, TeacherInvitation, User, SchoolClass, SchoolYear,
     ClassTeaching, TeachingGroup, GroupStudent, Student, Assessment, Copy, ScanBatch,
     AuditLog, CompetencyFramework, now)
+from ..services import handwritten
 from ..services.education import GRADES, GRADE_NAMES, framework_for, ensure_framework
 from ..services.security import new_pseudonym
 
@@ -373,6 +374,8 @@ def dashboard(school_id: str | None = None, year_id: str | None = None, db: Sess
             delivered_at = delivered_at.replace(tzinfo=timezone.utc)
         at_school = bool(delivered_at and not a.originals_received_at and not batch)
         elapsed = current_time - delivered_at if at_school else None
+        # Lot corrigé : ce que l'atelier peut rouvrir (compte rendu, feuilles).
+        made = handwritten.files_of(a.id) if stage in ("return", "complete") else {}
         rows.append({"id": a.id, "title": a.title, "class_id": cls.id, "class_name": cls.name,
             "grade_level": cls.grade_level, "school_id": cls.school_id, "school_name": school.name if school else "Sans établissement",
             "teacher_name": teacher.name if teacher else "", "subject_name": subject.name if subject else a.subject_id,
@@ -385,7 +388,8 @@ def dashboard(school_id: str | None = None, year_id: str | None = None, db: Sess
             "subjects_delivered_at": delivered_at, "at_school": at_school,
             "days_at_school": max(0, elapsed.days) if elapsed is not None else None,
             "collection_overdue": elapsed > collection_delay if elapsed is not None else False,
-            "delivery_due_at": a.delivery_due_at, "note": a.operations_note, "created_at": a.created_at})
+            "delivery_due_at": a.delivery_due_at, "note": a.operations_note, "created_at": a.created_at,
+            "compte_rendu": bool(made.get("bilan")), "feuilles": bool(made.get("sheets"))})
     return {"counts": counts, "assessments": rows,
             "lots_at_schools": sum(row["at_school"] for row in rows),
             "overdue_collection_count": sum(row["collection_overdue"] for row in rows)}

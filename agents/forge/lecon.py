@@ -267,6 +267,38 @@ def error_problems(text: str, codes: list[str], subject: str = "math",
     return problems
 
 
+def aides_path(subject: str) -> Path:
+    return (Path(__file__).resolve().parents[2] / "backend" / "app" / "data" / "misconceptions"
+            / "aides" / f"{subject}.json")
+
+
+def aide_problems(text: str, codes: list[str], subject: str = "math",
+                  known: set[str] | None = None, aides: dict | None = None) -> list[str]:
+    """Chaque erreur type citée par la leçon a son aide-mémoire pour l'élève, dans
+    `misconceptions/aides/<matière>.json` : c'est en écrivant la leçon qu'on enrichit
+    les erreurs (CONSIGNE-LECON.md). Les codes hors taxonomie sont signalés ailleurs."""
+    known = taxonomy_codes(subject) if known is None else known
+    if aides is None:
+        path = aides_path(subject)
+        aides = json.loads(path.read_text(encoding="utf-8")).get("aides") or {} if path.exists() else {}
+    if not known:
+        return []
+    from app.services.aides import aide_problems as entry_problems   # backend/ dans le chemin (run.py)
+    problems, seen = [], set()
+    _header, sections, _tail = split(text, codes)
+    for body in sections.values():
+        for code in error_codes(body, subject):
+            if code in seen or code not in known:
+                continue
+            seen.add(code)
+            if code not in aides:
+                problems.append(f"{code} : aucun aide-mémoire dans misconceptions/aides/{subject}.json "
+                                "(regle, astuce, verifier)")
+            else:
+                problems += entry_problems(code, aides[code])
+    return problems
+
+
 def size_problems(text: str, codes: list[str]) -> list[str]:
     header, sections, tail = split(text, codes)
     problems = []
@@ -288,6 +320,7 @@ def lecon_problems(text: str, codes: list[str], sources: list[str] | None = None
     problems = structure_problems(text, codes, subject)
     problems += size_problems(text, codes)
     problems += error_problems(text, codes, subject, known_errors)
+    problems += aide_problems(text, codes, subject, known_errors)
     for code in codes:
         size = len(extract(text, codes, code).encode("utf-8"))
         if size > MAX_SLICE_BYTES:

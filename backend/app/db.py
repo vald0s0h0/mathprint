@@ -48,6 +48,8 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, ...]]] = {
                      ("waves_json", "JSON")],
     "scanned_pages": [("manual_page_id", "TEXT"), ("dismissed", "BOOLEAN"),
                       ("wave", "INTEGER", "0"), ("replaces_page_id", "TEXT")],
+    # arrivées et départs datés en cours d'année (services.roster)
+    "students": [("arrived_at", "TIMESTAMP", "NULL"), ("left_at", "TIMESTAMP", "NULL")],
     "copies": [("appreciation_json", "JSON"), ("variant_key", "TEXT"), ("goal_json", "JSON")],
     "generated_exercises": [
         ("verifier_model", "TEXT"),
@@ -73,6 +75,8 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, ...]]] = {
         # sujets antérieurs au barème : la note était calculée sur 20 en dur
         # (cf. services.pipeline.build_overlays), ils gardent donc /20
         ("note_base", "INTEGER", "20"),
+        # bilan de classe manuscrit (services.appreciation) : NULL = jamais demandé
+        ("class_appreciation_json", "JSON", "NULL"),
     ],
     # DEFAULT NULL explicite sur les colonnes dont le vide doit rester un vide :
     # le défaut générique de `_default_sql` est la chaîne VIDE, et une chaîne
@@ -150,7 +154,7 @@ for _table, _columns in {
                     ("framework_id", "TEXT", "NULL"), ("group_id", "TEXT", "NULL"),
                     ("created_by", "TEXT", "NULL"), ("subjects_delivered_at", "TIMESTAMP", "NULL"),
                     ("originals_received_at", "TIMESTAMP", "NULL"), ("delivery_due_at", "TIMESTAMP", "NULL"),
-                    ("operations_note", "TEXT", "''")],
+                    ("operations_note", "TEXT", "''"), ("sujet_id", "TEXT", "NULL")],
 }.items():
     _ADDED_COLUMNS.setdefault(_table, []).extend(_columns)
 

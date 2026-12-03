@@ -17,7 +17,7 @@ Tu écris le **contexte** d'une leçon : ce que les exercices devront savoir pou
 | `--pages` | pages utiles du premier PDF de `--sources` | tu les cherches dans le sommaire |
 | `--refaire` | remplace une leçon existante | non : une leçon existante n'est pas réécrite |
 
-S'il manque le programme, le niveau ou la leçon, demande-le avant toute chose. Ne modifie aucun code. Ton travail, c'est le fichier de la leçon.
+S'il manque le programme, le niveau ou la leçon, demande-le avant toute chose. Ne modifie aucun code. Ton travail, c'est le fichier de la leçon, et les aide-mémoires manquants de ses erreurs (voir « Aide-mémoires des erreurs »).
 
 ## Avant d'écrire
 
@@ -62,6 +62,18 @@ Supports : figure, tableau, document… seulement s'il y a une contrainte propre
 ```
 
 **Erreurs** : choisis dans la taxonomie (`backend/app/data/misconceptions/<matière>.json`) les codes qui concernent vraiment CETTE compétence, 2 à 5, chacun avec le résultat faux auquel il mène quand ce n'est pas évident. C'est la seule liste d'erreurs que lira l'agent d'exercices : un piège sans code ici n'aura pas de code. Si aucun code ne convient, prends le plus proche et propose le nouveau au bilan.
+
+**Aide-mémoires des erreurs.** Chaque code cité doit avoir son aide-mémoire dans `backend/app/data/misconceptions/aides/<matière>.json`, au même code. S'il manque, ajoute-le (n'en réécris pas un qui existe) :
+
+```json
+"math.eq.transposition": {"regle": "…", "astuce": "…", "verifier": "…"}
+```
+
+- `regle` : la règle de la leçon qui évite l'erreur, en une phrase ;
+- `astuce` : de quoi la retenir (image, moyen mnémotechnique, geste) ;
+- `verifier` : le geste par lequel l'élève se corrige seul (remplacer, estimer, recompter).
+
+Ces aides sont lues par un petit modèle qui rédige les appréciations manuscrites des copies : style concis, 160 caractères au plus par champ, tutoiement possible, juste au niveau de la leçon. Elles seront écrites à la main par une machine : nombres en lettres, aucun symbole, ni `?` `;` `:`, aucune majuscule accentuée (« Écris » devient « Note » ou « Pense à écrire »). `run.py lecon` refuse une leçon dont un code n'a pas d'aide conforme.
 
 ### Fin (après la dernière compétence)
 
@@ -113,7 +125,7 @@ La forge refuse une leçon tant qu'un fait n'est pas vérifié, ou reste jugé f
 
 ## Bilan
 
-Pour chaque leçon : fichier écrit, nombre de faits, nombre d'idées, sources lues, résultat du vérificateur. Puis, sans rien adoucir :
+Pour chaque leçon : fichier écrit, nombre de faits, nombre d'idées, aide-mémoires ajoutés, sources lues, résultat du vérificateur. Puis, sans rien adoucir :
 
 - **les faits contestés** par le vérificateur et que tu maintiens, avec ta raison ;
 - **les faits incertains** ;

@@ -57,11 +57,12 @@ PAIRS = {"type": "matching", "pairs": [[0, 0], [1, 1], [2, 2]]}
 
 
 @pytest.mark.parametrize("links, score", [
-    ([[0, 0], [1, 1], [2, 2]], 6), ([[0, 0], [1, 1], [2, 3]], 4), ([[0, 0]], 4),
+    ([[0, 0], [1, 1], [2, 2]], 3), ([[0, 0], [1, 1], [2, 3]], 2), ([[0, 0]], 1),
+    ([[0, 3], [1, 2], [1, 4], [2, 2]], 1),  # Un bon lien intact parmi trois attendus.
     ([[0, 3], [1, 4], [2, 5]], 0), ([], 0)])
-def test_each_right_point_is_one_decision(links, score):
+def test_matching_awards_points_only_for_expected_links(links, score):
     verdict = grading.grade(PAIRS, MATCHING, "", 0.99, selected_pairs=links)
-    assert (verdict["score"], verdict["max_score"]) == (score, 6.0)
+    assert (verdict["score"], verdict["max_score"]) == (score, 3.0)
 
 
 def test_no_link_is_blank_not_half_the_points():
@@ -83,7 +84,9 @@ def test_link_to_a_trap_is_a_wrong_answer_not_a_bad_reading():
         return _recognized_answer_issue(item, selected=None, cell_texts=None, selected_pairs=pairs)
     assert issue([[0, 5]]) is None
     assert issue([[0, 6]]) == "matching_reading_mismatch"
-    assert issue([[0, 1], [1, 1]]) == "matching_reading_mismatch"
+    # point de droite relié deux fois : le correcteur le traite (sur-liaison), lecture valide
+    assert issue([[0, 1], [1, 1]]) is None
+    assert issue([[0, 1], [0, 1]]) == "matching_reading_mismatch"
 
 
 def test_points_follow_the_shared_ratio():
@@ -188,6 +191,22 @@ def test_many_extra_checks_are_counted():
     item = _item(correct=(0,))
     text = microcorrection.select(item, _decision(), _response([0, 1, 2])).text
     assert text.startswith("Tu as coché 2 cases de trop.")
+
+
+@pytest.mark.parametrize("chosen, count_text", [
+    ([0, 1], "Tu as coché une case de trop."),
+    ([1, 2], "Tu as coché une case de trop."),
+    ([0, 1, 2], "Tu as coché 2 cases de trop."),
+])
+def test_extra_checks_on_single_choice_have_priority(chosen, count_text):
+    item = _item("qcm_single", correct=(0,))
+    decision = _decision(max_score=1, reason="qcm_double_check")
+    selection = microcorrection.select(item, decision, _response(chosen))
+    assert selection.kind == "count"
+    assert selection.text.startswith(count_text)
+    assert (microcorrection.COUNT_EXTRA_CHECK, None) in selection.errors
+    assert selection.option_id == "b"
+    assert ("math.calc.priorite_operations", "b") in selection.errors
 
 
 def test_missing_checks_are_counted():

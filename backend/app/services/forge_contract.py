@@ -216,8 +216,6 @@ def attach(grading: dict, *, feedback: dict | None, route: str, llm_brief: dict 
         out["option_ids"] = list(option_ids)
     if right_ids:
         out["right_ids"] = list(right_ids)
-        # une décision par point de droite : un piège laissé libre est juste
-        out["scoring"] = "per_point"
     if figure_layout:
         out["figure_layout"] = figure_layout
     if competency_code:

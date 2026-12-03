@@ -646,8 +646,8 @@ def _validate_exercise(raw: dict, competency: Competency, db: Session,
         # case est une décision de l'élève, et chaque décision juste — cocher ce
         # qu'il fallait cocher COMME laisser vide ce qu'il fallait laisser vide —
         # rapporte sa part du barème (cf. grading.qcm_credit). `exclusive` marque
-        # le choix UNIQUE, qui reste tout ou rien : l'élève n'y prend qu'une
-        # décision, la compter case par case paierait une croix au hasard.
+        # le choix UNIQUE : seule la bonne case rapporte, pour une part
+        # inversement proportionnelle au nombre de cases cochées.
         gpolicy = {"max_score": len(choices), "comparator": "qcm", "negative": 0,
                    "choices": choices, "exclusive": rtype == "qcm_single"}
         return _contract(expected, gpolicy, rtype, choices=choices)

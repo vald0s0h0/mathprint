@@ -31,7 +31,7 @@ from ..deps import current_user, require_role
 from ..models import (AuditLog, Assessment, ConnectorPrintJob, Copy,
                       DocumentPage, Job, PrintConnector, Printer, ScanBatch,
                       Student, User, TeacherProfile)
-from ..services import late_copies, overlay_queue
+from ..services import copy_reprint, handwritten, late_copies, overlay_queue
 from ..services.print_connectors import (connector_online,
                                          expire_stale_queued_jobs)
 
@@ -42,6 +42,7 @@ OVERLAY_FILE = "correction_overlay.pdf"
 ALLOWED_FILES = {
     "subject_batch.pdf": "generated",
     OVERLAY_FILE: "overlays",
+    "appreciations_feuilles.pdf": "overlays",
     "calibration_page.pdf": "calibration",
 }
 
@@ -310,14 +311,28 @@ class PrintIn(BaseModel):
     # subject_batch.pdf, ceux de l'aperçu). Une réimpression partielle ne change
     # jamais l'état du sujet : seule celle du lot entier le marque « imprimé ».
     pages: list[int] | None = None
+    # Réimprimer UNE copie corrigée dont la feuille est sortie abîmée (overlay
+    # uniquement). `overlay` : les marques seules ; `scan` : la copie de l'élève
+    # (scan recalé, saumon gardé) avec ses marques. N'altère aucun suivi d'impression.
+    copy_id: str | None = None
+    copy_mode: Literal["overlay", "scan"] = "overlay"
 
 
 def _overlay_sheets(db: Session, assessment: Assessment, path: Path, batch: ScanBatch,
-                    wave: int = 0) -> list[overlay_queue.Sheet]:
+                    wave: int = 0, verso: dict | None = None) -> list[overlay_queue.Sheet]:
+    """`verso` : la paire lue par handwritten.verso_snapshot, pour que l'impression
+    pose les pages du PDF même qu'elle imprimera ; sans elle, l'index seul (aperçu)."""
     from pypdf import PdfReader
 
     sides = overlay_queue.overlay_sides(db, batch, len(PdfReader(str(path)).pages), wave)
-    return overlay_queue.group_sheets(sides, duplex=bool(assessment.duplex))
+    # les feuilles suivent le SUJET imprimé ; les appréciations prennent ensuite la
+    # face libre de la dernière feuille de chaque copie (lot passé en recto-verso)
+    sheets = overlay_queue.group_sheets(sides, duplex=bool(assessment.duplex))
+    if handwritten.two_sided(db, assessment):
+        pages, waves = ((verso["pages"], verso["waves"]) if verso is not None
+                        else handwritten.verso_index(assessment.id))
+        overlay_queue.attach_appreciations(sheets, pages, waves=waves, wave=wave)
+    return sheets
 
 
 def _wave_blocked(db: Session, batch: ScanBatch, wave: int) -> str | None:
@@ -397,9 +412,18 @@ def overlay_print_queue(assessment_id: str, printer: str | None = None,
         except overlay_queue.OverlayQueueError as error:
             blocked = str(error)
     queue = overlay_queue.physical_queue(sheets, adf_reversed=adf_reversed)
+    ready = handwritten.files_of(assessment_id)
     return {
         "blocked": blocked, "total": len(queue), "adf_reversed": adf_reversed, "wave": wave,
-        "assessment_duplex": bool(assessment.duplex),
+        # recto-verso de l'OVERLAY : le sujet, ou les appréciations au verso
+        "assessment_duplex": handwritten.two_sided(db, assessment),
+        # appréciations manuscrites : au verso (sujet recto seul, imprimante
+        # recto-verso), sinon en feuilles séparées ; bilan en fin de pile
+        "appreciations": {
+            "verso": bool(ready["verso"] and handwritten.two_sided(db, assessment)),
+            "sheets": bool(ready["sheets"]),
+            "bilan": bool(ready["bilan"] and wave == 0),
+        },
         "entries": [{"position": i + 1, "student": sheet.student,
                      "identified": sheet.identified, "pages": sheet.pages_label,
                      "pass_through": sheet.pass_through}
@@ -440,28 +464,38 @@ def _subject_pass_pdf(db: Session, assessment_id: str, source: Path,
     """Extrait les rectos ou versos de CHAQUE copie, dans l'ordre du PDF.
 
     La parité globale du PDF ne suffit pas si une copie a débordé sur un nombre
-    impair de pages. Les DocumentPage persistées donnent la vraie parité au sein
-    de chaque copie et protègent donc l'alignement élève par élève.
+    impair de pages. Le manifeste du lot donne, dans l'ordre exact du PDF, la
+    copie et le numéro de chaque page : il reste juste quand l'ordre de la
+    classe a changé depuis la génération ou qu'une copie a été supprimée (sa
+    page est toujours dans le PDF). Les DocumentPage ne servent qu'aux sujets
+    sans manifeste.
     """
+    import json
     from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(str(source))
-    page_rows = (db.query(DocumentPage)
-                 .join(Copy, DocumentPage.copy_id == Copy.id)
-                 .join(Student, Copy.student_id == Student.id)
-                 .filter(Copy.assessment_id == assessment_id)
-                 .order_by(Student.order_index, Student.id,
-                           DocumentPage.page_no).all())
-    if len(page_rows) != len(reader.pages):
+    manifest = source.parent / "copy_manifest.json"
+    if manifest.exists():
+        layout = [(entry["copy_id"], int(page["page_no"]))
+                  for entry in json.loads(manifest.read_text()).get("copies") or []
+                  for page in entry.get("pages") or []]
+    else:
+        layout = [(row.copy_id, row.page_no) for row in (
+            db.query(DocumentPage)
+            .join(Copy, DocumentPage.copy_id == Copy.id)
+            .join(Student, Copy.student_id == Student.id)
+            .filter(Copy.assessment_id == assessment_id)
+            .order_by(Student.order_index, Student.id, DocumentPage.page_no).all())]
+    if len(layout) != len(reader.pages):
         raise HTTPException(
             409, "Le découpage recto/verso de ce sujet ancien est indisponible : "
                  "régénérez-le avant l’impression en deux passes.")
     wanted_parity = 1 if pass_side == "recto" else 0
     writer = PdfWriter()
-    for i, (pdf_page, document_page) in enumerate(zip(reader.pages, page_rows)):
-        if document_page.page_no % 2 == wanted_parity:
+    for i, (pdf_page, (copy_id, page_no)) in enumerate(zip(reader.pages, layout)):
+        if page_no % 2 == wanted_parity:
             writer.add_page(pdf_page)
-        elif pass_side == "verso" and (i + 1 == len(page_rows) or page_rows[i + 1].copy_id != document_page.copy_id):
+        elif pass_side == "verso" and (i + 1 == len(layout) or layout[i + 1][0] != copy_id):
             # Une dernière page impaire occupe une feuille : le verso blanc
             # doit traverser l'imprimante pour ne pas décaler l'élève suivant.
             writer.add_blank_page(width=pdf_page.mediabox.width, height=pdf_page.mediabox.height)
@@ -572,6 +606,18 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
     assert_service_active(db, assessment)
     if body.file not in ALLOWED_FILES:
         raise HTTPException(422, "Fichier non imprimable")
+    single = bool(body.copy_id)
+    if single:
+        if body.file != OVERLAY_FILE:
+            raise HTTPException(422, "Une copie seule se réimprime depuis son overlay")
+        if body.sample or body.pages is not None:
+            raise HTTPException(422, "Choisissez soit une copie, soit un essai")
+        first_batch = overlay_queue.overlay_batch(db, body.assessment_id)
+        if not first_batch:
+            raise HTTPException(404, "Fichier non encore généré")
+        # la copie se trouve dans la pile où elle a été corrigée
+        body.wave = copy_reprint.wave_of_copy(db, first_batch, body.assessment_id, body.copy_id)
+    scan_copy = single and body.copy_mode == "scan"
     path = (settings.data_dir / "assessments" / body.assessment_id /
             ALLOWED_FILES[body.file] / body.file)
     if body.file == OVERLAY_FILE:
@@ -598,9 +644,24 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
     sample = overlay and body.sample
     if body.sample and not overlay:
         raise HTTPException(422, "L’essai ne concerne que l’overlay")
+    # overlay en recto-verso : sujet recto-verso, ou appréciations au verso
+    overlay_two_sided = bool(overlay and assessment and handwritten.two_sided(db, assessment))
+    if overlay and not sample and assessment:
+        from ..services import appreciation_job
+        if appreciation_job.is_running(assessment.id):
+            # les versos seraient imprimés avant d'être écrits à la main
+            raise HTTPException(409, "Les appréciations sont en cours de rédaction et d’écriture : "
+                                     "attendez la fin avant d’imprimer l’overlay.")
+        if overlay_two_sided and any(
+                appreciation_job.waits(c.appreciation_json)
+                for c in db.query(Copy).filter_by(assessment_id=assessment.id, status="finalized")):
+            # demandées mais pas encore rédigées (relève du Mac, redémarrage) : les
+            # versos partiraient blancs
+            raise HTTPException(409, "Des appréciations demandées ne sont pas encore rédigées : "
+                                     "attendez-les avant d’imprimer l’overlay.")
     if body.pass_side != "all":
-        if (body.file not in ("subject_batch.pdf", OVERLAY_FILE)
-                or not assessment or not assessment.duplex):
+        if (body.file not in ("subject_batch.pdf", OVERLAY_FILE) or not assessment
+                or not (overlay_two_sided if overlay else assessment.duplex)):
             raise HTTPException(422, "Les passes recto/verso ne concernent qu’un sujet recto-verso")
         if profile and profile.duplex:
             raise HTTPException(409, "Cette imprimante est configurée en recto-verso automatique")
@@ -608,16 +669,17 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
     duplex = (profile.duplex if body.duplex is None and profile else bool(body.duplex))
     if overlay:
         # L'overlay suit la feuille déjà imprimée : son recto-verso se déduit du
-        # sujet, jamais d'un réglage transmis par l'appelant.
-        duplex = bool(assessment.duplex and profile and profile.duplex)
+        # sujet (et des appréciations au verso), jamais d'un réglage de l'appelant.
+        duplex = bool(overlay_two_sided and profile and profile.duplex)
         if sample:
             duplex = False
-        elif assessment.duplex and not duplex and body.pass_side == "all":
+        elif overlay_two_sided and not duplex and body.pass_side == "all":
             raise HTTPException(409, "Cette imprimante n’a pas de recto-verso automatique : "
                                      "lancez les deux passes séparément.")
     if body.pass_side != "all":
         duplex = False
-    reverse = _effective_reverse(profile, body.file)
+    # copie refaite sur papier blanc : pile de sortie comme un sujet, pas comme un overlay
+    reverse = _effective_reverse(profile, "copy_scan.pdf" if scan_copy else body.file)
 
     overlay_batch = overlay_sheets = overlay_selected = overlay_offset = None
     adf_reversed = bool(profile and profile.adf_reverse_order)
@@ -628,24 +690,52 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
         reason = _wave_blocked(db, overlay_batch, body.wave)
         if reason:
             raise HTTPException(409, reason)
+        verso = None
+        if overlay_two_sided and not sample:
+            try:
+                verso = handwritten.verso_snapshot(body.assessment_id)
+            except handwritten.VersoChanging as error:
+                raise HTTPException(409, str(error))
         try:
-            overlay_sheets = _overlay_sheets(db, assessment, Path(path), overlay_batch, body.wave)
+            overlay_sheets = _overlay_sheets(db, assessment, Path(path), overlay_batch, body.wave,
+                                             verso=verso or {"pages": {}, "waves": {}})
         except overlay_queue.OverlayQueueError as error:
             raise HTTPException(409, str(error))
         queue = overlay_queue.physical_queue(overlay_sheets, adf_reversed=adf_reversed)
         if not 1 <= body.start_position <= len(queue):
             raise HTTPException(422, "Position de reprise hors de la file d’impression")
         overlay_selected = queue[body.start_position - 1:]
-        if body.expected_student not in (None, overlay_selected[0].student):
+        if single:
+            overlay_selected = [sheet for sheet in queue
+                                if sheet.copy_id == body.copy_id and not sheet.pass_through]
+            if not overlay_selected:
+                raise HTTPException(404, "Cette copie n'a aucune feuille à réimprimer")
+        elif body.expected_student not in (None, overlay_selected[0].student):
             raise HTTPException(409, "La file d’impression a changé : vérifiez la prochaine "
                                      "copie avant de relancer.")
         if sample:
             overlay_selected = overlay_selected[:1]
+        # la copie refaite porte déjà ses marques : rien à caler sur une feuille imprimée
         overlay_offset = ((profile.overlay_offset_x_mm or 0.0, profile.overlay_offset_y_mm or 0.0)
-                          if profile else (0.0, 0.0))
+                          if profile and not scan_copy else (0.0, 0.0))
+        # Appréciations manuscrites (services.handwritten) : sur la face libre posée
+        # par attach_appreciations ; le bilan de classe, une feuille blanche de plus
+        # à la fin de la pile du premier dépôt.
+        ready = handwritten.files_of(body.assessment_id)
+        # le PDF lu avec son index (verso_snapshot), jamais relu ici
+        appreciations = verso["pdf"] if verso else None
+        # le bilan de classe ne suit que la pile entière, jamais une copie ou un essai
+        bilan = (ready["bilan"] if ready["bilan"] and body.wave == 0
+                 and not sample and not single else None)
+        source = Path(path)
+        if scan_copy:
+            source = copy_reprint.scan_with_overlay(
+                db, overlay_batch, Path(path), body.wave, overlay_selected,
+                settings.data_dir / "assessments" / body.assessment_id / "scans" / "derived")
         document = overlay_queue.overlay_document(
-            Path(path), overlay_selected, "recto" if sample else body.pass_side,
-            duplex=duplex, offset_mm=overlay_offset)
+            source, overlay_selected, "recto" if sample else body.pass_side,
+            duplex=duplex, offset_mm=overlay_offset,
+            appreciations=appreciations, bilan=bilan)
     elif body.start_position != 1:
         raise HTTPException(422, "La reprise ne concerne que l’overlay")
     elif body.pages is not None:
@@ -660,7 +750,7 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
     copies = 1 if overlay else body.copies
 
     def remember_overlay(status: str, job_id: str | None = None, error: str | None = None):
-        if overlay and not sample:
+        if overlay and not sample and not single:
             _remember_overlay_print(
                 overlay_batch, status=status, job_id=job_id, pass_side=body.pass_side,
                 start=body.start_position, total=len(overlay_sheets),
@@ -680,13 +770,19 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
                   + (f"{len(body.pages)} page(s) du sujet" if partial else
                      f"{body.pass_side if body.pass_side != 'all' else body.file}")
                   + (f" — essai pour {overlay_selected[0].student}" if sample
+                     else f" — {'copie' if scan_copy else 'overlay'} de {overlay_selected[0].student}"
+                     if single
                      else f" — à partir de {overlay_selected[0].student}" if overlay else ""),
-            # Un autre nom de fichier : un essai ne marque jamais l'overlay imprimé.
+            # Un autre nom de fichier : un essai ou une copie seule ne marque jamais
+            # l'overlay imprimé.
             file_name=("overlay_sample.pdf" if sample
+                       else "copy_scan.pdf" if scan_copy
+                       else "overlay_copy.pdf" if single
                        else "subject_pages.pdf" if partial else body.file),
             pass_side=body.pass_side, document=document,
             assessment_id=body.assessment_id, copies=copies,
-            duplex=duplex, reverse=reverse, overlay_offset_mm=overlay_offset,
+            duplex=duplex, reverse=reverse,
+            overlay_offset_mm=None if scan_copy else overlay_offset,
             overlay_wave=body.wave)
         remember_overlay("queued", job_id=job.id)
         db.commit()
@@ -717,6 +813,8 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
                                 "pass_side": body.pass_side,
                                 "start_position": body.start_position,
                                 "sample": sample,
+                                **({"copy_id": body.copy_id, "copy_mode": body.copy_mode}
+                                   if single else {}),
                                 "wave": body.wave,
                                 "overlay_offset_mm": overlay_offset,
                                 "cups_compensation_reverse": reverse,
@@ -759,7 +857,7 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
         # L'étape « Overlay imprimé » reflète désormais un vrai envoi CUPS
         # réussi, jamais une coche manuelle dans l'interface. Une passe recto
         # laisse encore tous les versos à imprimer.
-        if overlay and not sample and body.pass_side in ("all", "verso"):
+        if overlay and not sample and not single and body.pass_side in ("all", "verso"):
             late_copies.mark_wave_printed(db, body.assessment_id, body.wave)
         db.commit()
         return {"ok": True, "lp_output": r.stdout.strip()}

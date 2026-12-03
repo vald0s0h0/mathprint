@@ -79,7 +79,10 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 // authentifié, puis on déclenche l'enregistrement via une URL d'objet.
 export async function download(url: string, fallbackName: string): Promise<void> {
   const token = getToken()
+  // `no-cache` : ces fichiers sont réécrits en place (bilan, overlay…) ; sans
+  // revalidation, le navigateur ressert l'ancienne version depuis son cache.
   const res = await fetch(url, {
+    cache: 'no-cache',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
   if (!res.ok) {
@@ -98,6 +101,29 @@ export async function download(url: string, fallbackName: string): Promise<void>
   a.click()
   a.remove()
   URL.revokeObjectURL(blobUrl)
+}
+
+// Ouvre un fichier protégé (PDF) dans un nouvel onglet. L'onglet s'ouvre AVANT
+// le fetch, dans le geste de l'utilisateur, sinon le navigateur le bloque.
+export async function openFile(url: string): Promise<void> {
+  const tab = window.open('', '_blank')
+  const token = getToken()
+  try {
+    // `no-cache` : même raison que download (fichier réécrit en place)
+    const res = await fetch(url, { cache: 'no-cache', headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    if (!res.ok) {
+      let msg = ''
+      try { msg = (await res.json())?.detail || '' } catch { /* corps non-JSON */ }
+      throw new ApiError(res.status, msg || res.statusText || `Erreur ${res.status}`)
+    }
+    const blobUrl = URL.createObjectURL(await res.blob())
+    if (tab) tab.location.href = blobUrl
+    else window.location.assign(blobUrl)
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
+  } catch (e) {
+    tab?.close()
+    throw e
+  }
 }
 
 export const api = {

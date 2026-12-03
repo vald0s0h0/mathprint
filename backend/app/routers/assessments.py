@@ -724,19 +724,22 @@ def preview_info(assessment_id: str, db: Session = Depends(get_db)):
     entries = []
     page_offset = 0
     for m in manifest["copies"]:
+        # Le décalage suit le PDF imprimé, qui garde la page d'une copie
+        # supprimée depuis (élève effacé) : il avance donc même quand la copie
+        # est sautée, sinon chaque élève suivant pointe sur la page du précédent.
+        offset, page_offset = page_offset, page_offset + len(m["pages"])
         copy = db.get(Copy, m["copy_id"])
-        if not copy:
+        student = db.get(Student, copy.student_id) if copy else None
+        if not copy or not student:
             continue
-        student = db.get(Student, copy.student_id)
         lvl_row = (db.query(StudentLevel).filter_by(student_id=student.id, subject_id=assessment.subject_id)
                    .order_by(StudentLevel.valid_from.desc()).first())
         entries.append({
             "copy_id": copy.id,
             "student": student.name,
             "level": lvl_row.level if lvl_row else 5,
-            "pages": len(m["pages"]), "page_offset": page_offset,
+            "pages": len(m["pages"]), "page_offset": offset,
         })
-        page_offset += len(m["pages"])
 
     by_level = sorted(entries, key=lambda e: e["level"])
     roles = {}
@@ -811,11 +814,53 @@ def subject_page_preview(assessment_id: str, index: int, v: str = ""):
                         headers={"Cache-Control": "private, max-age=3600"})
 
 
+class AppreciationsIn(BaseModel):
+    redo: bool = False          # réécrire aussi les copies qui en ont déjà une
+    ecriture: bool = False      # seulement réécrire à la main les pages déjà rédigées (Mac)
+    manuscrit: bool | None = None       # écriture manuscrite (API) ou texte imprimé rouge
+    compte_rendu: bool | None = None    # compte rendu de l'évaluation pour le professeur
+
+
+@router.get("/{assessment_id}/appreciations")
+def appreciations_status(assessment_id: str, db: Session = Depends(get_db)):
+    """Avancement des appréciations manuscrites et bilan de classe (s'il est écrit)."""
+    from ..services import appreciation_job
+    a = db.get(Assessment, assessment_id)
+    if not a:
+        raise HTTPException(404, "Sujet introuvable")
+    return appreciation_job.status(db, a)
+
+
+@router.post("/{assessment_id}/appreciations")
+def request_appreciations(assessment_id: str, body: AppreciationsIn | None = None,
+                          db: Session = Depends(get_db)):
+    """« Rédiger les appréciations » (menu du lot). Sur le Mac, la rédaction part
+    aussitôt ; ailleurs, elle attend la commande `vague apprecier --nas`."""
+    from ..services import appreciation_job
+    a = db.get(Assessment, assessment_id)
+    if not a:
+        raise HTTPException(404, "Sujet introuvable")
+    if not db.query(Copy).filter_by(assessment_id=a.id, status="finalized").count():
+        raise HTTPException(409, "Aucune copie corrigée : finalisez la correction d'abord.")
+    if body and body.ecriture:
+        if not appreciation_job.runs_here():
+            raise HTTPException(409, "L'écriture à la main se relance depuis le Mac.")
+        started = appreciation_job.start(a.id, write_only=True)
+        return {**appreciation_job.status(db, a), "started": started}
+    options = {k: v for k, v in {"manuscrit": body.manuscrit if body else None,
+                                 "compte_rendu": body.compte_rendu if body else None}.items()
+               if v is not None}
+    appreciation_job.request(db, a, redo=bool(body and body.redo), options=options)
+    started = appreciation_job.start(a.id) if appreciation_job.runs_here() else False
+    return {**appreciation_job.status(db, a), "started": started}
+
+
 @router.get("/{assessment_id}/files/{name}")
 def get_file(assessment_id: str, name: str, db: Session = Depends(get_db)):
     allowed = {"subject_batch.pdf": "generated", "copy_manifest.json": "generated",
                "generation_report.json": "generated", "correction_overlay.pdf": "overlays",
-               "correction_review.pdf": "overlays"}
+               "correction_review.pdf": "overlays", "appreciations_feuilles.pdf": "overlays",
+               "bilan_classe.pdf": "overlays"}
     # overlay d'un enchaînement tardif : correction_overlay_w<N>.pdf
     if re.fullmatch(r"correction_overlay_w\d+\.pdf", name):
         allowed[name] = "overlays"
@@ -824,4 +869,6 @@ def get_file(assessment_id: str, name: str, db: Session = Depends(get_db)):
     path = settings.data_dir / "assessments" / assessment_id / allowed[name] / name
     if not Path(path).exists():
         raise HTTPException(404, "Fichier non encore généré")
-    return FileResponse(path, filename=name)
+    # Les fichiers d'un devoir sont réécrits en place (bilan, overlay recalculé…) :
+    # le navigateur doit revalider (ETag) au lieu de resservir son ancienne copie.
+    return FileResponse(path, filename=name, headers={"Cache-Control": "no-cache"})

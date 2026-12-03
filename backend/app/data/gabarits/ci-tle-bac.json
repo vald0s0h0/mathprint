@@ -1,0 +1,10 @@
+{"kind": "examen", "program": "ci", "grade": "tle", "series": ["C", "D"], "label": "Bac",
+ "source": "DPFC, formats du bac séries C et D", "duree_min": 240, "points": 20,
+ "roles": [
+  {"role": "test_objectif", "label": "Test objectif (vrai-faux)", "points": 2, "size": "M", "level": 1, "modes": ["cv"], "contexte": false},
+  {"role": "test_objectif", "label": "Test objectif (QCM)", "points": 2, "size": "M", "level": 1, "modes": ["cv"], "contexte": false},
+  {"role": "renforcement", "label": "Renforcement", "points": 3, "size": "L", "level": 2, "modes": ["ocr1", "ocrn"], "contexte": false},
+  {"role": "approfondissement", "label": "Approfondissement", "points": 4, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": false},
+  {"role": "approfondissement", "label": "Approfondissement", "points": 4, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": false},
+  {"role": "situation", "label": "Situation complexe", "points": 5, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": true, "grille": ["CM1", "CM2", "CM3", "CP"]}
+ ]}

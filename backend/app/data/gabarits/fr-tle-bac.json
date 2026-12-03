@@ -1,0 +1,9 @@
+{"kind": "examen", "program": "fr", "grade": "tle", "label": "Bac",
+ "source": "Épreuve de spécialité mathématiques du baccalauréat (structure à confirmer)",
+ "duree_min": 240, "points": 20,
+ "roles": [
+  {"role": "qcm", "label": "QCM", "points": 4, "size": "M", "level": 1, "modes": ["cv"], "contexte": false},
+  {"role": "exercice", "label": "Exercice", "points": 5, "size": "L", "level": 2, "modes": ["ocr1", "ocrn"], "contexte": false},
+  {"role": "exercice", "label": "Exercice", "points": 5, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": false},
+  {"role": "probleme", "label": "Problème", "points": 6, "size": "L", "level": 3, "modes": ["ocrn", "ocr1"], "contexte": true}
+ ]}

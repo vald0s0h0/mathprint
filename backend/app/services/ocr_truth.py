@@ -22,10 +22,12 @@ def _latest_zone_row(db: Session, zone_id: str) -> OcrDecision | None:
             .order_by(OcrDecision.created_at.desc()).first())
 
 
-def record_truth(db: Session, zone_id: str, texts: dict, now: datetime | None = None) -> int:
+def record_truth(db: Session, zone_id: str, texts: dict[int | None, str | None],
+                 now: datetime | None = None) -> int:
     """texts : {cell_index: texte} pour un tableau, {None: texte} pour une zone de texte (une
     ligne ou une rédaction : le texte est alors découpé par lignes). Retourne le nombre de
-    décisions mises à jour. Sans décision multicouche pour la zone (mode `mathpix`) : rien."""
+    décisions mises à jour. Une valeur None retire la vérité d'une réponse jugée illisible.
+    Sans décision multicouche pour la zone (mode `mathpix`) : rien."""
     zrow = _latest_zone_row(db, zone_id)
     if zrow is None:
         return 0
@@ -34,7 +36,7 @@ def record_truth(db: Session, zone_id: str, texts: dict, now: datetime | None = 
     crops = (db.query(OcrCrop).filter_by(zone_id=zone_id, batch_id=zrow.batch_id)
              .order_by(OcrCrop.cell_index, OcrCrop.line_index).all())
     updated = 0
-    pairs: list[tuple[OcrCrop, str]] = []
+    pairs: list[tuple[OcrCrop, str | None]] = []
     line_crops = [c for c in crops if c.line_index is not None]
     for c in crops:
         if c.cell_index is not None and c.cell_index in texts:
@@ -42,12 +44,17 @@ def record_truth(db: Session, zone_id: str, texts: dict, now: datetime | None = 
         elif c.cell_index is None and c.line_index is None and None in texts:
             pairs.append((c, texts[None]))
     if line_crops and None in texts:
-        lines = str(texts[None]).split("\n")
+        text = texts[None]
+        lines = text.split("\n") if text is not None else [None] * len(line_crops)
         if len(lines) == len(line_crops):                    # sinon l'alignement est ambigu : ligne par ligne ignorée
             pairs += list(zip(line_crops, lines))
     for crop, text in pairs:
         d = db.query(OcrDecision).filter_by(crop_id=crop.id).first()
         if d is None or d.decision == "mathpix_pending":
+            continue
+        if text is None:
+            d.truth_surface = d.truth_source = d.truth_at = d.auto_error = None
+            updated += 1
             continue
         d.truth_surface = to_surface(text, crop.zone_class)
         d.truth_source, d.truth_at = source, now
@@ -61,6 +68,8 @@ def record_truth(db: Session, zone_id: str, texts: dict, now: datetime | None = 
         zrow.truth_source, zrow.truth_at = source, now
         zrow.auto_error = any(bool(d.auto_error) for d in decisions)
         updated += 1
+    elif any(text is None for text in texts.values()):
+        zrow.truth_surface = zrow.truth_source = zrow.truth_at = zrow.auto_error = None
     return updated
 
 
@@ -96,13 +105,14 @@ def backfill(db: Session, zone_id: str) -> int:
         return 0
     raw = att.raw_json or {}
     touched = raw.get("touched") or []
+    unreadable = raw.get("unreadable") or []
     texts: dict = {}
     cells = raw.get("cells")
     for t in touched:
         if t == "zone":
-            texts[None] = att.text or ""
+            texts[None] = None if t in unreadable else (att.text or "")
         elif isinstance(t, int) and isinstance(cells, list) and 0 <= t < len(cells):
-            texts[t] = str(cells[t] or "")
+            texts[t] = None if t in unreadable else str(cells[t] or "")
     return record_truth(db, zone_id, texts) if texts else 0
 
 

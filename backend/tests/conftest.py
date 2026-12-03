@@ -12,3 +12,20 @@ def _no_card_disk_cache(monkeypatch):
     espionnent, et écrirait dans le vrai dossier de données."""
     from app.services import card_preview
     monkeypatch.setattr(card_preview, "DISK_CACHE", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_handwriting_api(monkeypatch):
+    """L'API manuscrite (~/handwriting) peut tourner sur le Mac : aucun test ne doit
+    l'appeler ni l'attendre. Les tests qui la simulent remettent `api` eux-mêmes."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "handwriting_api_url", "")
+    monkeypatch.setattr(settings, "handwriting_wait_s", 0)
+
+
+@pytest.fixture(autouse=True)
+def _no_appreciation_resume(monkeypatch):
+    """Le démarrage de l'app reprend les rédactions interrompues (claude -p) :
+    jamais pendant un test."""
+    from app.services import appreciation_job
+    monkeypatch.setattr(appreciation_job, "resume_interrupted", lambda db: [])

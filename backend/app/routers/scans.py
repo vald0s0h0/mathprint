@@ -1,6 +1,7 @@
 """Lots de scans, machine d'états, file de validation professeur (§6, §9.5)."""
 import functools
 import hashlib
+import json
 import math
 import threading
 import uuid
@@ -22,7 +23,7 @@ from ..models import (
 )
 from ..services import grading
 from ..services import providers
-from ..services import refine, microcorrection
+from ..services import appreciation_job, handwritten, refine, microcorrection
 from ..services import sandbox as sandbox_service
 from ..services import late_copies, ocr_cascade, ocr_truth, review_log, scan_intake, scan_originals, scoring
 from ..services import skeleton as skeleton_service
@@ -582,6 +583,13 @@ def _batch_view(db: Session, b: ScanBatch) -> dict:
                                    b.error, b.overlay_printed, stale, rebuilding, False,
                                    mac_state=mac["state"] if mac else None)
     assessment = db.get(Assessment, b.assessment_id)
+    # appréciations en cours (ou en attente de la relève du Mac) : l'étape « Copies »
+    # de la frise travaille (bleu animé), sous le nom « Appréciations »
+    appreciations = appreciation_job.progress(db, assessment)
+    if appreciations:
+        for seg in segments:
+            if seg["phase"] == "done":
+                seg.update(state="blue", busy="Appréciations")
     # Les étapes techniques du lot suivent l'enchaînement en cours de correction ;
     # la première vague, elle, reste imprimable sous son état final.
     first_wave_status = ("overlay_ready" if late_jobs and assessment
@@ -611,13 +619,18 @@ def _batch_view(db: Session, b: ScanBatch) -> dict:
             "ocr_local": mac,
             "pending_llm": pending_llm, "pending_llm_queued": pending_llm_queued,
             "absent_count": absent_count,
+            "appreciations": appreciations,
+            # compte rendu de l'évaluation rédigé (menu du lot « Bilan de l'évaluation »)
+            "compte_rendu": bool(assessment and handwritten.files_of(assessment.id)["bilan"]),
             "ocr_threshold": ocr_confidence_threshold(db), "segments": segments,
             "overlay_printed": b.overlay_printed, "overlay_distributed": b.overlay_distributed,
             "overlay_stale": stale, "overlay_rebuilding": rebuilding,
             "first_wave_status": first_wave_status, "overlay_wave": b.overlay_wave or 0,
             "late_jobs": late_jobs,
             "students": late_copies.main_student_names(db, b),
-            "duplex": bool(assessment and assessment.duplex),
+            # lot recto-verso : sujet recto-verso, ou appréciations posées au verso
+            "duplex": bool(assessment and handwritten.two_sided(db, assessment)),
+            "subject_duplex": bool(assessment and assessment.duplex),
             "conflict_count": sum(job["conflicts"] for job in late_jobs),
             "created_at": str(b.created_at)}
 
@@ -1094,8 +1107,9 @@ def list_ocr_items(batch_id: str, db: Session = Depends(get_db), wave: int | Non
             row["ocr_touched"] = touched
             row["ocr_controls"] = _normalized_ocr_controls(zone, item) if zone else {"kind": "text"}
             reading = effective_reading(db, resp.zone_id)
-            row["cell_confidences"] = ((reading.raw_json or {}).get("cell_confidences")
-                                           if reading else None) or []
+            raw = (reading.raw_json or {}) if reading else {}
+            row["cell_confidences"] = raw.get("cell_confidences") or []
+            row["ocr_unreadable"] = [] if raw.get("force_manual") else (raw.get("unreadable") or [])
             # lecture multicouche : étiquette « Contrôle » et candidats des moteurs (puces
             # cliquables qui remplissent le champ ; le professeur valide toujours lui-même)
             sugg = ocr_truth.suggestions(db, resp.zone_id) if resp.zone_id else {"audit": False, "zone": [], "cells": {}}
@@ -1128,6 +1142,7 @@ class OcrReadingIn(BaseModel):
     cell_index: int | None = None
     selected_choices: list[int] | None = None
     selected_pairs: list[list[int]] | None = None
+    unreadable: bool = False
 
 
 @router.post("/responses/{response_id}/ocr")
@@ -1140,16 +1155,24 @@ def update_ocr_reading(response_id: str, body: OcrReadingIn,
         raise HTTPException(404, "Réponse scannée introuvable")
     item = db.get(CopyItem, resp.copy_item_id)
     copy = db.get(Copy, item.copy_id) if item else None
+    if body.unreadable and (not copy or copy.status in ("finalized", "absent")
+                          or db.query(GradingDecision).filter_by(response_id=resp.id).first()):
+        raise HTTPException(409, "Cette réponse est déjà corrigée")
     previous = effective_reading(db, resp.zone_id)
     raw = dict((previous.raw_json or {}) if previous else {})
     raw.pop("force_manual", None)
     text = body.text if body.text is not None else (previous.text if previous else resp.final_text)
     latex = body.latex if body.latex is not None else (previous.latex if previous else text)
+    if body.unreadable:
+        text = latex = ""
 
-    if item.response_type in ("table_fill", "multi_blank"):
+    is_table = item.response_type in ("table_fill", "multi_blank")
+    if is_table:
         if body.cell_index is None:
             raise HTTPException(422, "cell_index requis")
         cells = list(raw.get("cells") or [])
+        if not cells:
+            cells = [""] * len(grading.fillable_cells(item.grading_json or {}))
         cell_latex = list(raw.get("cell_latex") or [""] * len(cells))
         confidences = list(raw.get("cell_confidences") or
                            [float(previous.confidence if previous else 0)] * len(cells))
@@ -1167,43 +1190,53 @@ def update_ocr_reading(response_id: str, body: OcrReadingIn,
         text = ""
         latex = ""
     elif item.response_type.startswith("qcm"):
-        if body.selected_choices is None:
+        if body.selected_choices is None and not body.unreadable:
             raise HTTPException(422, "selected_choices requis")
-        resp.selected_choices = sorted(set(body.selected_choices))
+        resp.selected_choices = [] if body.unreadable else sorted(set(body.selected_choices))
         raw["selected"] = resp.selected_choices
         confidence = 1.0
     elif item.response_type == "checkbox_grid":
-        if body.selected_choices is None:
+        if body.selected_choices is None and not body.unreadable:
             raise HTTPException(422, "selected_choices requis")
-        resp.selected_choices = body.selected_choices
+        rows = (item.grading_json or {}).get("rows") or []
+        resp.selected_choices = [-1] * len(rows) if body.unreadable else body.selected_choices
         raw["grid_selected"] = resp.selected_choices
         confidence = 1.0
     elif item.response_type == "matching":
-        if body.selected_pairs is None:
+        if body.selected_pairs is None and not body.unreadable:
             raise HTTPException(422, "selected_pairs requis")
-        resp.selected_pairs = body.selected_pairs
-        raw["pairs"] = body.selected_pairs
+        resp.selected_pairs = [] if body.unreadable else body.selected_pairs
+        raw["pairs"] = resp.selected_pairs
         confidence = 1.0
     else:
         resp.final_text = text or ""
         confidence = 1.0
 
     # cases réellement vues par le professeur : seules elles deviennent une vérité terrain
-    if item.response_type in ("table_fill", "multi_blank"):
+    if is_table:
         # « zone » (posé par « Passer en manuel ») peut déjà s'y trouver : ne garder
         # que les indices de cases, sinon le tri mélange str et int (TypeError).
         raw["touched"] = sorted({t for t in (raw.get("touched") or []) if isinstance(t, int)}
                                 | {body.cell_index})
     else:
         raw["touched"] = ["zone"]
+    unit = body.cell_index if is_table else "zone"
+    unreadable = [key for key in raw.get("unreadable", []) if key != unit]
+    if body.unreadable:
+        unreadable.append(unit)
+    if unreadable:
+        raw["unreadable"] = unreadable
+    else:
+        raw.pop("unreadable", None)
     db.add(OcrAttempt(zone_id=resp.zone_id, provider="teacher_ocr",
                       raw_json=raw, text=text or "", latex=latex or "",
                       confidence=confidence))
     # vérité terrain de la lecture multicouche : seule la case réécrite a été vue par le professeur
-    if item.response_type in ("table_fill", "multi_blank"):
-        ocr_truth.record_truth(db, resp.zone_id, {body.cell_index: str(raw["cells"][body.cell_index] or "")})
+    if is_table:
+        truth = None if body.unreadable else raw["cells"][body.cell_index]
+        ocr_truth.record_truth(db, resp.zone_id, {body.cell_index: truth})
     elif not item.response_type.startswith("qcm") and item.response_type not in ("checkbox_grid", "matching"):
-        ocr_truth.record_truth(db, resp.zone_id, {None: text or ""})
+        ocr_truth.record_truth(db, resp.zone_id, {None: None if body.unreadable else (text or "")})
     db.commit()
     remaining = sum(pending_ocr_units(db, copy.assessment_id).values()) if copy else 0
     return {"ok": True, "remaining": remaining}
@@ -1774,7 +1807,24 @@ def refine_copy(copy_id: str, db: Session = Depends(get_db)):
     view = refine.single_copy_view(db, _copy_batch(db, copy), copy)
     if view is None:
         raise HTTPException(404, "Copie non scannée")
+    # appréciation rédigée (fenêtre Appréciations) : son aperçu dans le panneau d'Affiner
+    detail = (copy.appreciation_json or {}).get("detail") or {}
+    view["appreciation"] = detail.get("paragraphs") or None
+    view["appreciation_key"] = (hashlib.sha1(json.dumps(detail, sort_keys=True, default=str)
+                                             .encode()).hexdigest()[:12] if detail.get("paragraphs") else None)
     return view
+
+
+@router.get("/copies/{copy_id}/appreciation.png")
+def appreciation_preview(copy_id: str, w: int = 800, db: Session = Depends(get_db)):
+    """La page d'appréciation de la copie, telle qu'elle s'imprime, en image."""
+    from ..services import handwritten
+    copy = db.get(Copy, copy_id)
+    detail = ((copy.appreciation_json or {}).get("detail") or {}) if copy else {}
+    if not detail.get("paragraphs"):
+        raise HTTPException(404, "Aucune appréciation rédigée")
+    png = handwritten.page_png(detail, handwritten.seed_for(copy.id), w)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/refine/copies/{copy_id}/pages/{page_id}/preview")

@@ -25,13 +25,15 @@ type DomainGroup = { code: string; name: string; chapters: ChapterGroup[] }
 export type Matrix = { classes: ClassRef[]; domains: DomainGroup[] }
 
 export default function CompetencyMatrixStep({
-  gradeLevel, classId, subjectId = 'math', groupId, selected, onChange, onMatrix,
+  gradeLevel, classId, subjectId = 'math', groupId, selected, onChange, onMatrix, allowEmpty = false,
 }: {
   gradeLevel?: string; classId?: string | null; subjectId?: string; groupId?: string | null
   selected: string[]; onChange: (ids: string[]) => void
   // la matrice chargée, remontée au parent (comptage des problèmes des
   // chapitres cochés, récapitulatif)
   onMatrix?: (m: Matrix) => void
+  // assistant de sujets : une compétence sans carte en banque reste cochable, l'IA l'écrira
+  allowEmpty?: boolean
 }) {
   const [matrix, setMatrix] = useState<Matrix>({ classes: [], domains: [] })
   const [search, setSearch] = useState('')
@@ -117,7 +119,7 @@ export default function CompetencyMatrixStep({
                     </Table.Thead>
                     <Table.Tbody>
                       {d.chapters.map((ch) => {
-                        const usable = ch.competencies.filter((c) => c.exercise_count > 0)
+                        const usable = ch.competencies.filter((c) => allowEmpty || c.exercise_count > 0)
                         const allOn = usable.length > 0 && usable.every((c) => sel.has(c.id))
                         const someOn = usable.some((c) => sel.has(c.id))
                         return (
@@ -143,11 +145,12 @@ export default function CompetencyMatrixStep({
                             </Table.Tr>
                             {ch.competencies.map((c) => {
                               const empty = c.exercise_count === 0
+                              const locked = empty && !allowEmpty
                               return (
-                                <Table.Tr key={c.id} style={empty ? { opacity: 0.5 } : undefined}>
+                                <Table.Tr key={c.id} style={locked ? { opacity: 0.5 } : undefined}>
                                   <Table.Td>
                                     <Checkbox size="xs" checked={sel.has(c.id)}
-                                      disabled={empty && !sel.has(c.id)}
+                                      disabled={locked && !sel.has(c.id)}
                                       label={<Text size="sm">
                                         {c.short_id && <Text span c="dimmed" mr={6}>{c.short_id}</Text>}
                                         <MathText text={c.label} /></Text>}
@@ -155,7 +158,7 @@ export default function CompetencyMatrixStep({
                                   </Table.Td>
                                   <Table.Td style={{ textAlign: 'center' }}>
                                     {empty ? (
-                                      <Tooltip label="Aucun exercice publié pour cette compétence">
+                                      <Tooltip label={allowEmpty ? "Aucune carte en banque : l'IA l'écrira" : 'Aucun exercice publié pour cette compétence'}>
                                         <Text size="xs" c="dimmed">—</Text>
                                       </Tooltip>
                                     ) : (

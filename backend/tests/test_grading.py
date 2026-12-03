@@ -134,10 +134,13 @@ def test_table_and_grid_repair_stale_internal_max_score_from_structure():
     assert grid["score"] == 1 and grid["max_score"] == 2
 
 
-def test_qcm_double_check_is_exception():
+@pytest.mark.parametrize(("chosen", "score"), [
+    ([0, 1], 0.5), ([0, 1, 2], 1 / 3), ([0, 2], 0.0),
+])
+def test_qcm_extra_checks_share_credit_without_review(chosen, score):
     r = grade({"type": "choice", "correct": [1]}, {"max_score": 1, "comparator": "qcm"},
-              "", 1.0, selected_choices=[0, 1])
-    assert r["tier"] == "D" and r["reason_code"] == "qcm_double_check"
+              "", 1.0, selected_choices=chosen)
+    assert (r["tier"], r["score"], r["reason_code"]) == ("A", score, "qcm_double_check")
 
 
 def test_qcm_correct():
@@ -191,10 +194,7 @@ def test_qcm_blank_earns_nothing_despite_boxes_left_empty():
     assert r["score"] == 0 and r["reason_code"] == "qcm_blank"
 
 
-def test_qcm_single_stays_all_or_nothing():
-    # choix EXCLUSIF : l'élève ne prend qu'UNE décision. Le compter case par
-    # case donnerait la moitié des points à qui coche n'importe quoi (toutes
-    # les cases à laisser vides le sont, sauf une).
+def test_qcm_single_with_one_check_is_all_or_nothing():
     assert _qcm([1], [1], n=4, exclusive=True)["score"] == 4
     assert _qcm([1], [0], n=4, exclusive=True)["score"] == 0
     assert _qcm([1], [0], n=4, exclusive=True)["reason_code"] == "qcm_wrong"
@@ -428,3 +428,48 @@ def test_degree_written_in_latex_or_superscript_is_the_number_of_degrees():
         assert grading.table_credits(pol, [a, b]) == [1.0, 1.0], (a, b)
     assert grading.table_credits(pol, ["29°", "6 2 ^ { \\circ }"]) == [0.0, 1.0]
     assert grading.normalize("2\\circle") == "2\\circle"          # pas une commande \circ
+
+
+# --- 2026-11-19 : seuls les verdicts peu sûrs du correcteur vont au professeur ---
+def _short_item(value="isocèle"):
+    from types import SimpleNamespace
+    return SimpleNamespace(grading_json={"max_score": 1, "comparator": "text_equal"},
+                           expected_json={"type": "text", "value": value},
+                           response_type="short_text", catalog_id="c1",
+                           statement="Quelle est la nature du triangle ?", correction="")
+
+
+def test_short_text_mismatch_goes_to_the_grader_not_the_teacher():
+    from app.services import llm_grader
+    verdict = grade({"type": "text", "value": "isocèle"},
+                    {"max_score": 1, "comparator": "text_equal"}, "isoscèle", 1.0)
+    assert verdict["reason_code"] == "text_mismatch"
+    assert llm_grader.plan(_short_item(), verdict, ocr_text="isoscèle") is not None
+    # rebâtie depuis la file (vague) : toujours planifiée
+    queued = {"score": 0.0, "max_score": 1.0, "reason_code": "llm_pending"}
+    assert llm_grader.plan(_short_item(), queued, ocr_text="isoscèle") is not None
+
+
+def test_existing_matching_with_traps_is_scaled_on_expected_links():
+    from types import SimpleNamespace
+    from app.services.pipeline import _structured_max_score
+    item = SimpleNamespace(grading_json={"comparator": "matching", "scoring": "per_point",
+                                         "left": ["x", "y", "z"], "right": list("abcd")},
+                           expected_json={"pairs": [[0, 0], [1, 1], [2, 2]]})
+    assert _structured_max_score(item) == 3
+    r = grade(item.expected_json, item.grading_json, "", 1.0,
+              selected_pairs=[[0, 0], [0, 3], [1, 1], [2, 2]])
+    assert (r["tier"], r["max_score"], r["reason_code"]) == ("B", 3.0, "matching_overlinked")
+    assert r["score"] == 2.5  # Deux bons liens et un bon lien à moitié.
+
+
+@pytest.mark.parametrize("pairs", [
+    [[0, 0], [0, 1], [0, 2], [1, 1]],
+    [[0, 0], [2, 0], [3, 0], [1, 1]],
+])
+def test_matching_splits_a_link_between_three_choices(pairs):
+    expected = {"type": "matching", "pairs": [[0, 0], [1, 1]]}
+    policy = {"comparator": "matching"}
+    r = grade(expected, policy, "", 1.0, selected_pairs=pairs)
+    assert (r["score"], r["max_score"], r["reason_code"]) == (
+        pytest.approx(1 + 1 / 3), 2.0, "matching_overlinked")

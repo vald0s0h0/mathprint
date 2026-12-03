@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+</head>
+<body>
+<title>Assistant de création de sujets</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
+<style>
+/* Maquette v2 de l'assistant Kiro & Nina : thème de l'application (indigo sobre,
+   coins doux, police système). Cinq étapes, un récapitulatif fixe à droite des
+   quatre premières, puis l'aperçu avec une page A4 « papier » blanche dans les
+   deux thèmes. */
+:root {
+  --bg: #f4f5fa; --surface: #ffffff; --sunken: #f1f3f8; --muted: #e9ecf3;
+  --border: #d9dde8; --border-strong: #c3c9d8;
+  --fg: #1f2433; --dim: #5d6478; --faint: #8a90a2;
+  --accent: #4c5fd5; --accent-strong: #3b4cc0; --accent-soft: #e8ebfc; --on-accent: #ffffff;
+  --violet: #7c4dce; --violet-soft: #f1eafd;
+  --ok: #2b8a3e; --ok-soft: #e6f4ea; --warn: #c26a00; --warn-soft: #fff2df;
+  --bad: #c92a2a; --bad-soft: #fdecec;
+  --guide-bg: #FFF4C2; --guide-border: #E4B42D; --guide-text: #4D3B05; --guide-fill: #f2c12e;
+  --cv: #4c5fd5; --ocr1: #1c9a8a; --ocrn: #c2569b;
+  --paper: #ffffff; --ink: #1b1b1b; --ink-dim: #666666; --pen: #1f3fbf; --red: #d0021b; --salmon: #f3b8a6;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --hand: "Patrick Hand", "Comic Sans MS", "Chalkboard SE", cursive;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15171e; --surface: #1d2029; --sunken: #181a22; --muted: #262a36;
+  --border: #323746; --border-strong: #454b5e;
+  --fg: #e6e8ef; --dim: #a3a9ba; --faint: #7c8296;
+  --accent: #7d8cf0; --accent-strong: #97a3f5; --accent-soft: #272d52; --on-accent: #10132a;
+  --violet: #b294ee; --violet-soft: #2e2445;
+  --ok: #69c57f; --ok-soft: #1d3324; --warn: #f0a742; --warn-soft: #3a2c14;
+  --bad: #f08080; --bad-soft: #3d1f22;
+  --guide-bg: #3d3416; --guide-border: #a8862a; --guide-text: #f3e3a8; --guide-fill: #d6a92a;
+  --cv: #7d8cf0; --ocr1: #4cc2b2; --ocrn: #e07fbd;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #15171e; --surface: #1d2029; --sunken: #181a22; --muted: #262a36;
+  --border: #323746; --border-strong: #454b5e;
+  --fg: #e6e8ef; --dim: #a3a9ba; --faint: #7c8296;
+  --accent: #7d8cf0; --accent-strong: #97a3f5; --accent-soft: #272d52; --on-accent: #10132a;
+  --violet: #b294ee; --violet-soft: #2e2445;
+  --ok: #69c57f; --ok-soft: #1d3324; --warn: #f0a742; --warn-soft: #3a2c14;
+  --bad: #f08080; --bad-soft: #3d1f22;
+  --guide-bg: #3d3416; --guide-border: #a8862a; --guide-text: #f3e3a8; --guide-fill: #d6a92a;
+  --cv: #7d8cf0; --ocr1: #4cc2b2; --ocrn: #e07fbd;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, h4 { margin: 0; font-weight: 650; text-wrap: balance; }
+h2 { font-size: 19px; } h3 { font-size: 16px; }
+p { margin: 0; }
+code { font-size: 12px; }
+.dim { color: var(--dim); } .faint { color: var(--faint); } .small { font-size: 12.5px; } .xs { font-size: 11.5px; }
+.num { font-variant-numeric: tabular-nums; }
+
+.mockbar { max-width: 1320px; margin: 0 auto 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--dim); }
+.mockbar strong { color: var(--fg); }
+.win { max-width: 1320px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column; min-height: calc(100vh - 80px); box-shadow: 0 8px 30px rgba(20, 24, 40, .08); }
+.win-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+.win-head .t { font-weight: 700; margin-right: 4px; }
+.stepper { display: flex; gap: 4px; padding: 12px 18px 0; overflow-x: auto; }
+.st { display: flex; align-items: center; gap: 8px; padding: 6px 10px 10px; border: 0; background: none; text-align: left; min-width: 0; border-bottom: 2px solid transparent; flex: 1 1 0; }
+.st .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 650; flex: none; border: 1.5px solid var(--border-strong); color: var(--dim); }
+.st .lbl { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.st .ds { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.st.done .dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.st.cur { border-bottom-color: var(--accent); }
+.st.cur .dot { border-color: var(--accent); color: var(--accent); }
+.st:disabled { cursor: default; }
+.win-body { flex: 1; padding: 20px 18px; min-height: 0; }
+.win-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--border); position: sticky; bottom: 0; background: var(--surface); border-radius: 0 0 12px 12px; z-index: 5; }
+.decs { font-size: 11.5px; color: var(--faint); text-align: center; }
+.decs b { color: var(--dim); font-weight: 600; }
+
+/* deux colonnes : écran + récapitulatif */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
+.main { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.recap { position: sticky; top: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--sunken); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.recap h3 { font-size: 14px; }
+.rk { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.rk span:first-child { color: var(--dim); flex: none; }
+.rk span:last-child { text-align: right; font-weight: 550; }
+.readyhint { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 9px 10px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+
+/* éléments */
+.btn { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--radius); padding: 7px 14px; font-weight: 600; border: 1px solid var(--border-strong); background: var(--surface); }
+.btn:hover { background: var(--sunken); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-strong); }
+.btn.violet { background: var(--violet); border-color: var(--violet); color: var(--on-accent); }
+.btn.light { background: var(--accent-soft); border-color: transparent; color: var(--accent-strong); }
+.btn.subtle { border-color: transparent; background: none; color: var(--dim); }
+.btn.subtle:hover { background: var(--sunken); }
+.btn.sm { padding: 4px 9px; font-size: 12.5px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 5px; padding: 1px 7px; font-size: 11.5px; font-weight: 600; background: var(--muted); color: var(--dim); white-space: nowrap; }
+.badge.acc { background: var(--accent-soft); color: var(--accent-strong); }
+.badge.vi { background: var(--violet-soft); color: var(--violet); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.bad { background: var(--bad-soft); color: var(--bad); }
+.badge.gd { background: var(--guide-bg); color: var(--guide-text); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 10px; }
+.grid { display: grid; gap: 12px; }
+.panel { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; background: var(--surface); }
+.alert { border-radius: var(--radius); padding: 9px 12px; font-size: 13px; display: flex; gap: 8px; align-items: flex-start; }
+.alert.warn { background: var(--warn-soft); color: var(--warn); }
+.alert.info { background: var(--accent-soft); color: var(--accent-strong); }
+.alert.ok { background: var(--ok-soft); color: var(--ok); }
+.alert span { color: var(--fg); }
+.intro h2 { margin-bottom: 4px; }
+.seg { display: inline-flex; background: var(--muted); border-radius: var(--radius); padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; font-weight: 550; font-size: 13px; color: var(--dim); }
+.seg button.on { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.lab { font-size: 13px; font-weight: 600; }
+input[type=text], input[type=number], select, textarea { border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 9px; background: var(--surface); width: 100%; }
+textarea { resize: vertical; min-height: 64px; }
+.switch { position: relative; width: 42px; height: 24px; flex: none; border-radius: 12px; background: var(--border-strong); border: 0; padding: 0; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch.on { background: var(--accent); } .switch.on.y { background: var(--guide-border); } .switch.on::after { left: 21px; }
+.check { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; width: 100%; }
+.check .cb { width: 18px; height: 18px; border-radius: 4px; border: 1.5px solid var(--border-strong); flex: none; margin-top: 1px; display: grid; place-items: center; font-size: 12px; color: var(--on-accent); }
+.check.on { border-color: var(--accent); background: var(--accent-soft); }
+.check.on .cb { background: var(--accent); border-color: var(--accent); }
+.check:disabled { opacity: .5; cursor: not-allowed; }
+.check .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: 0; }
+.radio { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; width: 100%; }
+.radio .r { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex: none; margin-top: 2px; }
+.radio.on { border-color: var(--accent); background: var(--accent-soft); }
+.radio.on .r { border: 5px solid var(--accent); }
+.radio:disabled { opacity: .5; cursor: not-allowed; }
+.split { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--muted); }
+.split i { display: block; height: 100%; transition: width .2s; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+.legend b { color: var(--fg); }
+
+/* classes et types */
+.choice { text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); padding: 13px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.choice:hover { border-color: var(--border-strong); }
+.choice.on { border: 2px solid var(--accent); padding: 12px; background: var(--accent-soft); }
+.choice:disabled { opacity: .5; cursor: not-allowed; }
+.choice .ttl { font-weight: 650; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cls-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.type-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.kv { font-size: 12.5px; color: var(--dim); }
+.mini { height: 74px; border-radius: 4px; background: #fff; border: 1px solid #d5d8e0; padding: 6px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+.mini .rw { display: flex; gap: 3px; }
+.mini i { display: block; border-radius: 2px; background: #c8cef0; flex: 1; }
+.mini i.g { background: #f2d36b; } .mini i.b { background: #9aa6e8; } .mini i.c { background: #e7b0d2; } .mini i.d { background: #9fd8cf; }
+
+/* matrice */
+.matrix { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.ch-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--sunken); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.comp { display: grid; grid-template-columns: 26px minmax(0, 1fr) 84px 110px; gap: 10px; align-items: center; padding: 7px 12px; border-bottom: 1px solid var(--border); }
+.heat { height: 8px; border-radius: 4px; background: var(--muted); overflow: hidden; }
+.heat i { display: block; height: 100%; background: var(--bad); opacity: .8; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px dashed var(--border-strong); border-radius: 14px; padding: 3px 10px; font-size: 12.5px; background: none; color: var(--dim); }
+.chip:hover { border-style: solid; color: var(--fg); }
+
+/* réglages */
+.sgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.guidecard { border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.gicon { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--guide-bg); color: var(--guide-text); flex: none; }
+.slider-row { display: flex; gap: 16px; align-items: center; }
+.slider-wrap { flex: 1; position: relative; padding-bottom: 18px; }
+input[type=range] { width: 100%; accent-color: var(--guide-border); }
+.marks { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); }
+.gbars { display: flex; gap: 6px; align-items: flex-end; height: 150px; }
+.gbar { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.gbar .trk { width: 100%; height: 90px; background: var(--muted); border-radius: 4px; display: flex; align-items: flex-end; }
+.gbar .fl { width: 100%; border-radius: 4px; background: var(--guide-fill); transition: height .15s; }
+
+/* plan */
+.ready-grid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); font-weight: 600; background: var(--sunken); }
+tr:last-child td { border-bottom: 0; }
+td.n { font-weight: 650; width: 34px; }
+.totals { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; padding: 10px 12px; background: var(--sunken); border-radius: var(--radius); }
+
+/* rédaction dans l'aperçu */
+.writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.pipe { display: flex; flex-direction: column; gap: 8px; }
+.pstep { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: var(--radius); border: 1px solid var(--border); font-size: 13px; }
+.pstep .d { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex: none; display: grid; place-items: center; font-size: 12px; }
+.pstep.done .d { background: var(--ok); border-color: var(--ok); color: #fff; }
+.pstep.busy { border-color: var(--accent); background: var(--accent-soft); }
+.pstep.busy .d { border-color: var(--accent); border-top-color: transparent; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pstep.busy .d { animation: none; } }
+.log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--dim); background: var(--sunken); border-radius: var(--radius); padding: 10px 12px; }
+.fillpage { background: #fff; border: 1px solid #ccd; border-radius: 3px; aspect-ratio: 210 / 297; max-width: 360px; width: 100%; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.fillpage .blk { border-radius: 3px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: #333; transition: opacity .3s; }
+.fillpage .blk.big { background: #e3d4f6; } .fillpage .blk.small { background: #cfe9e4; } .fillpage .blk.bank { background: #dfe3fa; }
+.fillpage .blk.ghost { background: none; border: 1.5px dashed #c5c9d6; color: #8a90a2; }
+
+/* aperçu */
+.pv { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+.pv.nosb { grid-template-columns: minmax(0, 1fr); }
+.pv-tools { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.checkbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-radius: var(--radius); background: var(--sunken); margin-bottom: 12px; font-size: 13px; }
+.paper-wrap { display: flex; flex-direction: column; align-items: center; gap: 16px; background: var(--muted); border-radius: var(--radius); padding: 18px 10px; }
+.paper { width: 100%; max-width: 640px; background: var(--paper); color: var(--ink); border-radius: 2px; box-shadow: 0 2px 12px rgba(0,0,0,.18); padding: 26px 30px 30px; font-size: 13px; line-height: 1.5; position: relative; }
+.paper-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 14px; gap: 10px; }
+.paper-head .h1 { font-weight: 700; font-size: 15px; }
+.dm { width: 46px; height: 46px; flex: none; background: repeating-linear-gradient(90deg, #111 0 3px, #fff 3px 6px), #fff; border-left: 3px solid #111; border-bottom: 3px solid #111; opacity: .85; }
+.fid { position: absolute; width: 10px; height: 10px; background: #111; }
+.card { position: relative; border: 1px solid transparent; border-radius: 4px; padding: 8px 10px 10px; margin: 0 -10px 10px; cursor: pointer; }
+.card:hover { border-color: #b8c0e8; background: #f7f8ff; }
+.card.sel { border: 2px solid #4c5fd5; padding: 7px 9px 9px; background: #f4f6ff; }
+.card .chead { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.card .cnum { font-weight: 700; }
+.card .cpts { font-size: 11.5px; color: var(--ink-dim); white-space: nowrap; }
+.card .tag { font-size: 10.5px; font-weight: 600; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
+.tag.bank { background: #e8ebfc; color: #3b4cc0; } .tag.adapt { background: #f1eafd; color: #6b3fbf; } .tag.new { background: #e6f4ea; color: #2b8a3e; }
+.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; margin: 4px 0 2px; }
+.opt { display: flex; align-items: center; gap: 7px; position: relative; }
+.box { width: 13px; height: 13px; border: 1.3px solid #333; border-radius: 2px; flex: none; position: relative; }
+.box.fill-ok { box-shadow: 0 0 0 3px #fff, 0 0 0 4.5px var(--red); }
+.box.ticked::after { content: "✕"; position: absolute; inset: -4px 0 0 1px; font-family: var(--hand); color: var(--pen); font-size: 15px; line-height: 1; }
+.box.crossed::before { content: ""; position: absolute; left: -5px; right: -5px; top: 5px; border-top: 1.6px solid var(--red); transform: rotate(-20deg); }
+.ans { display: inline-flex; align-items: flex-end; min-width: 120px; height: 24px; border: 1.3px solid var(--salmon); border-radius: 6px; padding: 0 8px; vertical-align: middle; position: relative; margin: 0 4px; }
+.hand { font-family: var(--hand); color: var(--pen); font-size: 16px; line-height: 1; }
+.exp { font-family: var(--hand); color: #2b8a3e; font-size: 16px; line-height: 1; }
+.redval { color: var(--red); font-size: 11.5px; font-weight: 600; margin-left: 6px; white-space: nowrap; }
+.mark-x { color: var(--red); font-weight: 700; margin-left: 4px; }
+.lines { border-top: 1px dotted #999; height: 22px; }
+.ptable { border-collapse: collapse; margin: 4px 0; font-size: 12.5px; width: auto; }
+.ptable td, .ptable th { border: 1px solid #555; padding: 3px 10px; text-align: center; background: none; color: var(--ink); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.guide { background: #FFF4C2; border: 1px solid #E4B42D; color: #4D3B05; border-radius: 4px; padding: 4px 8px; font-size: 12px; margin: 5px 0; }
+.guide.ref { background: none; border-style: dashed; }
+.fband { border-top: 1px dashed #e7a0a0; margin-top: 6px; padding-top: 4px; font-size: 11.5px; color: var(--red); }
+.ecodes { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px; }
+.ecode { font-size: 10.5px; border: 1px solid #d3a0a0; color: #9b2c2c; border-radius: 3px; padding: 0 5px; background: #fff7f7; }
+.support { border: 1px solid #999; border-radius: 3px; padding: 8px 10px; background: #fafafa; font-size: 12.5px; margin: 4px 0 6px; }
+.step-q { margin: 6px 0 0; }
+.paper .note { font-size: 11px; color: var(--ink-dim); }
+
+/* barre latérale */
+.sb { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); position: sticky; top: 12px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; min-width: 0; }
+.sb-head { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.tabs { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs button { border: 0; background: none; padding: 8px 8px; font-size: 12.5px; font-weight: 600; color: var(--dim); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs button.on { color: var(--accent-strong); border-bottom-color: var(--accent); }
+.sb-body { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.twins { width: 100%; font-size: 12.5px; }
+.twins td, .twins th { padding: 4px 6px; }
+.twins input { width: 64px; padding: 3px 5px; }
+.meter { font-size: 11.5px; display: flex; justify-content: space-between; gap: 8px; }
+.try { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; background: var(--sunken); display: flex; flex-direction: column; gap: 8px; }
+.try label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.proposal { border: 1px solid var(--violet); background: var(--violet-soft); border-radius: var(--radius); padding: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+
+/* modale */
+.modal-bg { position: fixed; inset: 0; background: rgba(15, 18, 30, .45); display: grid; place-items: center; z-index: 50;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.modal { background: var(--surface); border-radius: 12px; width: min(760px, 100%); max-height: 88vh; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.bands { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.band { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
+.stu { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 12.5px; padding: 3px 6px; border-radius: 5px; background: var(--sunken); }
+.stu button { border: 0; background: none; color: var(--faint); padding: 0 3px; }
+.stu button:hover { color: var(--accent); }
+.toast { position: fixed; bottom: max(70px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 60; }
+
+@media (max-width: 1000px) { .layout, .pv, .writing { grid-template-columns: minmax(0, 1fr); } .recap, .sb { position: static; max-height: none; } }
+@media (max-width: 640px) {
+  .st .ds { display: none; } .comp { grid-template-columns: 22px minmax(0, 1fr) 60px; } .comp .heatcell { display: none; }
+  .opts { grid-template-columns: minmax(0, 1fr); } .paper { padding: 18px 16px; } .decs { display: none; } .gbars { gap: 3px; }
+}
+</style>
+
+<div class="mockbar">
+  <div><strong>Maquette v2 de l'assistant de création de sujets</strong> · données d'exemple (3e, Côte d'Ivoire, maths) · rien n'est enregistré</div>
+  <div>En bas de chaque écran : les numéros des décisions appliquées (<code>forge-sujets-decisions.md</code>)</div>
+</div>
+<div class="win">
+  <div class="win-head" id="head"></div>
+  <div class="stepper" id="stepper"></div>
+  <div class="win-body" id="body"></div>
+  <div class="win-foot" id="foot"></div>
+</div>
+<div id="modal"></div>
+<div id="toast"></div>
+
+<script>
+// ------------------------------------------------------------------ données d'exemple
+const CLASSES = [
+  { id: '3e1', name: '3e 1', level: '3e', n: 32, corr: 4, lv: [1, 2, 3, 4, 5, 6, 4, 3, 2, 2] },
+  { id: '3e2', name: '3e 2', level: '3e', n: 30, corr: 0, lv: null },
+  { id: '3e4', name: '3e 4', level: '3e', n: 28, corr: 2, lv: [2, 2, 4, 4, 5, 4, 3, 2, 1, 1] },
+  { id: '4e1', name: '4e 1', level: '4e', n: 31, corr: 3, lv: [1, 3, 3, 4, 6, 5, 4, 3, 1, 1] },
+];
+const CHAPTERS = [
+  { code: 'E1', name: "Triangle rectangle : cosinus d'un angle aigu", evaluated: true, comps: [
+    { id: 'E1.2', label: "Repérer l'hypoténuse et le côté adjacent à un angle", rate: 78, need: 4 },
+    { id: 'E1.5', label: "Calculer le cosinus d'un angle aigu", rate: 61, need: 9 },
+    { id: 'E1.10', label: "Calculer une longueur à l'aide du cosinus", rate: 44, need: 14 },
+    { id: 'E1.12', label: "Calculer la mesure d'un angle (arrondi au degré)", rate: 39, need: 16 },
+    { id: 'E1.14', label: 'Traiter une situation faisant appel au cosinus', rate: 35, need: 18 } ] },
+  { code: 'E2', name: 'Propriété de Pythagore et sa réciproque', evaluated: true, comps: [
+    { id: 'E2.3', label: "Calculer la longueur d'un côté avec la propriété de Pythagore", rate: 66, need: 8 },
+    { id: 'E2.6', label: 'Justifier qu’un triangle est rectangle (réciproque)', rate: 52, need: 11 } ] },
+  { code: 'B1', name: 'Applications affines', evaluated: false, comps: [
+    { id: 'B1.4', label: "Déterminer l'application affine connaissant deux images", rate: null, need: 0 },
+    { id: 'B1.9', label: 'Représenter graphiquement une application affine', rate: null, need: 0 } ] },
+];
+// mini-schéma de la page de chaque type : lignes de blocs (classe, poids)
+const TYPES = {
+  flash: { label: 'Flash', line: 'Exercices courts pour revoir les bases', mini: [[['', 1], ['', 1], ['', 1]], [['', 1], ['', 1], ['', 1]], [['g', 1], ['', 1], ['', 1]], [['', 1], ['', 1], ['', 1]]],
+    d: { modes: { cv: true, ocr1: true, ocrn: false }, diff: 'commun', guides: true, note: 'control' } },
+  varie: { label: 'Varié', line: 'Du plus simple au plus difficile, un problème à la fin', mini: [[['', 1], ['', 1]], [['b', 1]], [['b', 1]], [['c', 1]]],
+    d: { modes: { cv: true, ocr1: true, ocrn: true }, diff: 'commun', guides: true, note: 'control' } },
+  probleme: { label: 'Problème', line: 'Tout le sujet est un problème, en trois paliers', mini: [[['d', 1]], [['c', 1]], [['g', 1]], [['c', 1]]],
+    d: { modes: { cv: true, ocr1: true, ocrn: true }, diff: 'niveau', guides: true, note: 'control' } },
+  remediation: { label: 'Remédiation', line: 'Chaque élève travaille ses lacunes de l’année', mini: [[['b', 1], ['b', 1]], [['d', 1], ['d', 1]], [['c', 1]], [['g', 1], ['', 1]]],
+    d: { modes: { cv: true, ocr1: true, ocrn: false }, diff: 'perso', guides: true, note: 'training' } },
+  examen: { label: 'Examen', exam: 'BEPC', line: 'Exercices type BEPC, gabarit officiel', mini: [[['', 1], ['', 1], ['', 1]], [['b', 1]], [['c', 1]], [['c', 1]]],
+    d: { modes: { cv: true, ocr1: true, ocrn: true }, diff: 'commun', guides: false, note: 'control' } },
+};
+const MODES = [
+  ['cv', 'Computer Vision', 'QCM, grilles, relier · correction immédiate et gratuite', 60],
+  ['ocr1', 'OCR simple', 'réponse courte, cases à trous, tableau, phrase à trous · écriture lue sur une ligne', 25],
+  ['ocrn', 'OCR multiligne', 'rédaction sur plusieurs lignes · correction par l’IA, revue des cas douteux', 15],
+];
+const ERR = {
+  'trigo.cote_oppose': { label: 'Côté opposé pris pour le côté adjacent', fb: "Tu as pris le côté opposé : c'est le sinus. Le cosinus utilise le côté adjacent." },
+  'trigo.rapport_inverse': { label: 'Rapport inversé', fb: "Rapport inversé : l'hypoténuse va toujours au dénominateur." },
+  'trigo.tangente': { label: 'Confusion avec la tangente', fb: 'Opposé sur adjacent, c’est la tangente. Le cosinus : adjacent sur hypoténuse.' },
+  'pyth.somme': { label: 'Somme au lieu de différence', fb: "Pour un côté de l'angle droit, on soustrait : AC² = BC² − AB²." },
+  'pyth.hypotenuse': { label: 'Hypoténuse mal repérée', fb: "L'hypoténuse est en face de l'angle droit : c'est le plus grand côté." },
+  'calc.radians': { label: 'Calculatrice en radians', fb: 'Ta calculatrice est en radians : passe-la en degrés (DEG).' },
+  'calc.arrondi': { label: 'Arrondi mal fait', fb: 'Arrondi au degré : regarde le chiffre des dixièmes.' },
+  'raison.conclusion': { label: 'Conclusion absente', fb: 'Réponds à la question posée par une phrase de conclusion.' },
+  'frac.non_simplifiee': { label: 'Fraction non simplifiée', fb: 'Simplifie la fraction : divise le haut et le bas par leur PGCD.' },
+};
+const BAND_LINE = 92;
+const TW = {
+  ex2: [{ a: 4, h: 10 }, { a: 3, h: 8 }, { a: 5, h: 9 }, { a: 6, h: 10 }],
+  ex3: [[[6, 8, null], [5, null, 13], [null, 15, 17]], [[9, 12, null], [8, null, 17], [null, 24, 25]], [[12, 16, null], [7, null, 25], [null, 12, 13]], [[15, 20, null], [9, null, 41], [null, 40, 41]]],
+  ex4: [{ d: 1.4, L: 5 }, { d: 2.5, L: 6.5 }, { d: 1.6, L: 3.4 }, { d: 0.9, L: 4.1 }],
+};
+const DISPO = [[0, 1, 2, 3], [2, 0, 3, 1], [1, 3, 0, 2], [3, 2, 1, 0]];
+
+// ------------------------------------------------------------------ état
+const S = {
+  step: 0, maxStep: 0, classes: ['3e1', '3e2'], type: null, comps: ['E1.5', 'E1.10', 'E1.12', 'E1.14', 'E2.3'], prompt: '',
+  pages: 1, note: 'control', base: 20, modes: { cv: true, ocr1: true, ocrn: true }, diff: 'commun', nLevels: 3,
+  guides: true, guidesAll: false, reach: 25, anticheat: true,
+  split: null, ready: null, tier: 0, removed: [], progress: 0, timer: null, done: false,
+  view: 'eleve', version: 0, twin: 0, level: 3, selected: 'ex2', tab: 'enonce', trying: {}, aiAsk: '', aiState: null,
+  fb: {}, guidesTxt: { F4: 'Dans un triangle rectangle : cos = côté adjacent ÷ hypoténuse.' }, pts: { ex1: 4, ex2: 6, ex3: 4, ex4: 6 },
+  stmt2: 'ABC est un triangle rectangle en A tel que AB = {a} cm et BC = {h} cm.', history: [],
+};
+for (const [k, v] of Object.entries(ERR)) S.fb[k] = v.fb;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fr = (x, d = 2) => (Math.round(x * 10 ** d) / 10 ** d).toString().replace('.', ',');
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+function frac(p, q) { const g = gcd(Math.round(p * 10), Math.round(q * 10)); const P = Math.round(p * 10) / g, Q = Math.round(q * 10) / g; return Q === 1 ? `${P}` : `${P}/${Q}`; }
+function toast(m) { $('#toast').innerHTML = `<div class="toast" role="status">${esc(m)}</div>`; clearTimeout(toast.t); toast.t = setTimeout(() => { $('#toast').innerHTML = ''; }, 2600); }
+function snapshot() { S.history.push(JSON.stringify({ TW, fb: S.fb, pts: S.pts, stmt2: S.stmt2, guidesTxt: S.guidesTxt })); if (S.history.length > 30) S.history.shift(); }
+function undo() { const h = S.history.pop(); if (!h) return; const o = JSON.parse(h); Object.assign(TW, o.TW); Object.assign(S, { fb: o.fb, pts: o.pts, stmt2: o.stmt2, guidesTxt: o.guidesTxt }); render(); toast('Retouche annulée'); }
+
+// formule des guides : miroir de guideCurve.ts / student_history.guide_ratio
+const CURVE = [[0, 1, 3], [25, 3, 6], [100, 9, 11]];
+function guideRatio(level, reach) {
+  const r = Math.max(0, Math.min(100, reach));
+  const [lo, hi] = r <= CURVE[1][0] ? [CURVE[0], CURVE[1]] : [CURVE[1], CURVE[2]];
+  const t = (r - lo[0]) / (hi[0] - lo[0]);
+  const full = lo[1] + (hi[1] - lo[1]) * t, none = lo[2] + (hi[2] - lo[2]) * t;
+  if (level <= full) return 1; if (level >= none) return 0; return (none - level) / (none - full);
+}
+
+const STEPS = [['Classes et type', 'Pour qui, quoi'], ['Contenu', 'Compétences, consigne'], ['Réglages', 'Page, réponses, guides'], ['Plan', 'Avant d’écrire'], ['Aperçu', 'Rédaction, retouches']];
+const DECS = ['2, 23, 28, 62, 63, 76', '6, 30, 31, 68, 71', '23, 24, 35, 37, 38, 40, 41, 44, 51, 76, 81', '2, 4, 6, 13 bis, 15, 17, 21 bis, 67, 68, 81', '7, 13, 14, 19, 46, 48, 49, 50, 53, 78, 81, 84, 85'];
+
+// ------------------------------------------------------------------ règles dérivées
+const T = () => TYPES[S.type] || null;
+const selClasses = () => CLASSES.filter((c) => S.classes.includes(c.id));
+const students = () => selClasses().reduce((n, c) => n + c.n, 0);
+const noHistory = () => selClasses().filter((c) => c.corr === 0);
+const modeAllowed = (k) => !(S.type === 'flash' && k === 'ocrn');
+const diffAllowed = (d) => d !== 'perso' || S.type === 'flash' || S.type === 'remediation';
+const tierNames = () => (S.type === 'probleme' ? ['Accompagné', 'Guidé', 'Autonome'] : Array.from({ length: S.nLevels }, (_, i) => `Niveau ${i + 1}`));
+const levelCounts = () => { const out = Array(10).fill(0); selClasses().forEach((c) => c.lv && c.lv.forEach((n, i) => { out[i] += n; })); return out; };
+const minutes = () => S.pages * (S.type === 'flash' ? 15 : 27);
+const readyCount = () => (S.type && S.type !== 'remediation' && S.comps.some((c) => c.startsWith('E1')) ? 2 : 0);
+function bandRanges(n) { const w = 10 / n; return Array.from({ length: n }, (_, i) => [Math.floor(i * w) + 1, Math.round((i + 1) * w)]); }
+function shares() { const on = MODES.filter(([k]) => S.modes[k] && modeAllowed(k)); const tot = on.reduce((n, m) => n + m[3], 0);
+  return MODES.map(([k, l, , w]) => [k, l, on.some((m) => m[0] === k) ? Math.round(w / tot * 100) : 0]); }
+function applyDefaults() { const d = T().d; Object.assign(S, { modes: { ...d.modes }, diff: d.diff, guides: d.guides, note: d.note, pages: 1 });
+  if (S.type === 'remediation' || S.type === 'examen') S.comps = CHAPTERS.filter((c) => c.evaluated).flatMap((c) => c.comps.map((x) => x.id)); }
+function check2(t) { if (!(t.a > 0 && t.h > 0)) return ['valeurs manquantes']; return t.a >= t.h ? ["le côté adjacent doit être plus court que l'hypoténuse"] : []; }
+function check4(t) { return t.d >= t.L ? ["le pied de l'échelle est plus loin que sa longueur"] : []; }
+function allIssues() { const iss = []; TW.ex2.forEach((t, i) => check2(t).forEach((m) => iss.push(`Ex. 2, J${i + 1} : ${m}`)));
+  TW.ex4.forEach((t, i) => check4(t).forEach((m) => iss.push(`Ex. 4, J${i + 1} : ${m}`)));
+  for (const [k, v] of Object.entries(S.fb)) if (v.length > BAND_LINE * 2) iss.push(`Micro-correction « ${ERR[k].label} » trop longue`);
+  return iss; }
+
+// ------------------------------------------------------------------ rendu général
+function render() {
+  const t = T();
+  $('#head').innerHTML = `<span class="t">Créer un sujet</span><span class="badge">Mathématiques</span>${selClasses().map((c) => `<span class="badge acc">${c.name}</span>`).join('')}
+    ${t ? `<span class="badge vi">${t.label}${t.exam ? ' · ' + t.exam : ''}</span>` : ''}<span style="flex:1"></span><span class="xs faint">IA : Opus, puis Sol, puis Argon (dernières versions)</span>`;
+  $('#stepper').innerHTML = STEPS.map(([l, d], i) => `<button class="st ${i < S.step ? 'done' : ''} ${i === S.step ? 'cur' : ''}" data-go="${i}" ${i > S.maxStep ? 'disabled' : ''}>
+      <span class="dot">${i < S.step ? '✓' : i + 1}</span><span><span class="lbl">${l}</span><br><span class="ds">${d}</span></span></button>`).join('');
+  const screens = [sStart, sContent, sSettings, sPlan, sPreview];
+  const inner = screens[S.step]();
+  $('#body').innerHTML = S.step < 4 ? `<div class="layout"><div class="main">${inner}</div>${recap()}</div>` : inner;
+  $('#foot').innerHTML = footer();
+  if (S.step === 4 && S.ready == null && !S.done) runProgress();
+}
+function blocker() {
+  if (S.step === 0) return !S.classes.length ? 'Choisissez au moins une classe' : !S.type ? 'Choisissez un type de sujet' : null;
+  if (S.step === 1) return S.comps.length ? null : 'Cochez au moins une compétence';
+  if (S.step === 2) { if (!MODES.some(([k]) => S.modes[k] && modeAllowed(k))) return 'Cochez au moins un mode de réponse'; return S.diff === 'niveau' && noHistory().length && !S.split ? 'Répartissez les élèves sans historique' : null; }
+  if (S.step === 4) return !S.done && S.ready == null ? 'Rédaction en cours' : allIssues().length ? 'Des vérifications sont en rouge' : null;
+  return null;
+}
+function footer() {
+  const b = blocker();
+  const label = ['Continuer', 'Continuer', 'Voir le plan', S.ready != null ? 'Ouvrir le sujet prêt' : 'Rédiger le sujet', 'Valider et générer les copies'][S.step];
+  return `<button class="btn" data-act="back">${S.step === 0 ? 'Annuler' : 'Retour'}</button>
+    <span class="decs">Étape ${S.step + 1} sur 5 · décisions : <b>${DECS[S.step]}</b></span>
+    <button class="btn ${S.step === 4 ? 'violet' : 'primary'}" data-act="next" ${b ? 'disabled' : ''} title="${esc(b || '')}">${label} →</button>`;
+}
+
+// ------------------------------------------------------------------ récapitulatif
+function recap() {
+  const t = T(); const sh = shares().filter((x) => x[2]);
+  const rc = readyCount();
+  return `<aside class="recap" aria-label="Votre sujet"><h3>Votre sujet</h3>
+    <div class="rk"><span>Classes</span><span>${selClasses().map((c) => c.name).join(', ') || '—'} · <span class="num">${students()}</span> élèves</span></div>
+    <div class="rk"><span>Type</span><span>${t ? t.label + (t.exam ? ' · ' + t.exam : '') : '—'}</span></div>
+    <div class="rk"><span>Compétences</span><span class="num">${S.comps.length}</span></div>
+    <div class="rk"><span>Page</span><span class="num">${S.pages} · ≈ ${minutes()} min · ${S.note === 'control' ? `Contrôle /${S.base}` : 'Entraînement'}</span></div>
+    <div class="rk"><span>Réponses</span><span>${sh.map(([, l, p]) => `${l} ${p} %`).join('<br>')}</span></div>
+    <div class="rk"><span>Niveaux</span><span>${{ commun: 'Sujet commun', niveau: S.type === 'probleme' ? '3 paliers' : `${S.nLevels} niveaux`, perso: 'Personnalisé' }[S.diff]}</span></div>
+    <div class="rk"><span>Guides</span><span>${!S.guides ? 'Non' : S.guidesAll ? 'Pour tous' : `Selon le niveau · ${S.reach} %`}</span></div>
+    <div class="rk" style="border:0"><span>Anti-triche</span><span>${S.anticheat ? 'Oui · 4 jumelles' : 'Non'}</span></div>
+    ${rc ? `<div class="readyhint"><b>${rc} sujets prêts correspondent</b><span class="xs">Aucun appel à l'IA. Ils sont proposés en tête du plan.</span>${S.step < 3 ? '<button class="btn sm light" data-act="toplan">Les voir</button>' : ''}</div>`
+      : `<span class="xs faint">${S.type === 'remediation' ? 'Remédiation : copies regroupées par besoins, au plus 4 appels à l’IA.' : 'Les sujets prêts qui correspondent apparaîtront ici.'}</span>`}
+  </aside>`;
+}
+
+// ------------------------------------------------------------------ 1. classes et type
+function mini(t) { return `<div class="mini" aria-hidden="true">${t.mini.map((r) => `<div class="rw" style="flex:${r.length === 1 ? 1.6 : 1}">${r.map(([c]) => `<i class="${c}"></i>`).join('')}</div>`).join('')}</div>`; }
+function sStart() {
+  const lvl = selClasses()[0]?.level;
+  return `<div class="intro"><h2>Pour quelles classes ?</h2><p class="dim">Plusieurs classes du même niveau : un seul sujet, une passation par classe.</p></div>
+    <div class="grid cls-grid">${CLASSES.map((c) => { const on = S.classes.includes(c.id); const off = !on && lvl && c.level !== lvl;
+      return `<button class="choice ${on ? 'on' : ''}" data-cls="${c.id}" ${off ? 'disabled' : ''} aria-pressed="${on}"><span class="ttl">${c.name}<span class="badge">${c.level}</span></span>
+        <span class="kv num">${c.n} élèves · ${c.corr} corrigé${c.corr > 1 ? 's' : ''}</span>
+        ${off ? '<span class="xs faint">Autre niveau : parcours séparé</span>' : c.corr === 0 ? '<span class="badge warn">niveaux inconnus</span>' : '<span class="badge ok">niveaux connus</span>'}</button>`; }).join('')}</div>
+    <div class="intro"><h2>Quel sujet ?</h2><p class="dim">Le type préremplit les réglages. Examen n'apparaît que si un gabarit officiel existe pour ce niveau.</p></div>
+    <div class="grid type-grid">${Object.entries(TYPES).map(([k, t]) => `<button class="choice ${S.type === k ? 'on' : ''}" data-type="${k}" aria-pressed="${S.type === k}">
+      ${mini(t)}<span class="ttl">${t.label}${t.exam ? ` · ${t.exam}` : ''}</span><span class="small dim">${t.line}</span></button>`).join('')}</div>
+    <div class="row"><span class="xs faint">Raccourcis :</span><button class="btn sm subtle" data-act="shortcut">Recréer un sujet existant</button><button class="btn sm subtle" data-act="shortcut">Partir d'un modèle</button></div>`;
+}
+
+// ------------------------------------------------------------------ 2. contenu
+function sContent() {
+  const rem = S.type === 'remediation', exam = S.type === 'examen';
+  return `<div class="row" style="justify-content:space-between;align-items:flex-end">
+      <div class="intro"><h2>Sur quoi ?</h2><p class="dim">${rem ? 'Toutes les compétences évaluées depuis la rentrée sont cochées. Chaque élève reçoit d’abord ce qui lui manque.'
+        : exam ? 'Les chapitres déjà évalués sont cochés, avec la progression officielle jusqu’à aujourd’hui.' : '« Suggérer » coche ce que la classe a besoin de revoir.'}</p></div>
+      <span class="row"><span class="badge acc num">${S.comps.length} cochée${S.comps.length > 1 ? 's' : ''}</span><button class="btn sm light" data-act="suggest">Suggérer</button><button class="btn sm subtle" data-act="clear">Tout décocher</button></span></div>
+    <div class="matrix">${CHAPTERS.map((ch) => `<div><div class="ch-head"><b>${ch.code}</b><span>${ch.name}</span>${ch.evaluated ? '<span class="badge ok">déjà évalué</span>' : '<span class="badge">pas encore évalué</span>'}</div>
+      ${ch.comps.map((c) => `<label class="comp"><input type="checkbox" data-comp="${c.id}" ${S.comps.includes(c.id) ? 'checked' : ''}><span><span class="xs faint">${c.id}</span> ${c.label}</span>
+        <span class="small dim num">${c.rate == null ? '—' : c.rate + ' % réussi'}</span>
+        <span class="heatcell">${rem && c.need ? `<span class="xs dim num">${c.need} élèves</span><div class="heat"><i style="width:${Math.min(100, c.need / 18 * 100)}%"></i></div>` : ''}</span></label>`).join('')}</div>`).join('')}</div>
+    <div class="panel col"><div class="row" style="justify-content:space-between"><b>Précisez votre demande</b><span class="xs faint">facultatif · les réglages l'emportent</span></div>
+      <textarea id="prompt" maxlength="1000" placeholder="Ex. : insister sur l'angle arrondi au degré, situations tirées de l'agriculture, pas de QCM.">${esc(S.prompt)}</textarea>
+      <div class="row" style="justify-content:space-between"><div class="chips">${['contexte local (agriculture, artisanat)', 'plus de calcul mental', 'préparer le BEPC', 'pas de QCM'].map((c) => `<button class="chip" data-chip="${esc(c)}">+ ${c}</button>`).join('')}</div>
+      <span class="xs faint num" id="pcount">${S.prompt.length} / 1000</span></div>
+      <p class="xs faint">Jamais enregistrée dans la banque ni dans git.</p></div>`;
+}
+
+// ------------------------------------------------------------------ 3. réglages
+function guideBlock() {
+  const counts = levelCounts(); const known = counts.some((n) => n);
+  return `<div class="guidecard">
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start">
+      <div class="row" style="flex-wrap:nowrap;align-items:flex-start"><span class="gicon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></span>
+        <div><b class="small">Inclure les guides pour les élèves en difficulté</b><p class="xs dim">Encadrés d'aide (fond jaune) imprimés progressivement selon le niveau de chaque élève : plus il est en difficulté, plus ses exercices sont guidés. Un même guide n'est imprimé qu'une fois par copie.</p></div></div>
+      <button class="switch y ${S.guides ? 'on' : ''}" data-act="guides" aria-label="Inclure les guides" aria-pressed="${S.guides}"></button></div>
+    ${S.guides ? `<label class="row small" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="gall" ${S.guidesAll ? 'checked' : ''} style="accent-color:var(--guide-border);margin-top:3px"><span><b>Donner les guides à tous les élèves</b><br><span class="xs dim">Tous les encadrés d'aide sont imprimés sur toutes les copies, quel que soit le niveau.</span></span></label>
+      ${S.guidesAll ? '' : `<div class="slider-row"><span class="small" style="width:150px;flex:none">Jusqu'à quel niveau aider</span><div class="slider-wrap"><input type="range" id="reach" min="0" max="100" step="5" value="${S.reach}" aria-label="Jusqu'à quel niveau aider"><div class="marks"><span>0 %</span><span>25 %</span><span>50 %</span><span>75 %</span><span>100 %</span></div></div><span class="badge gd num" id="reachv" style="font-size:13px;padding:3px 10px">${S.reach} %</span></div>
+      <div class="gbars" id="gbars">${gbars(counts)}</div><p class="xs dim" style="text-align:center">Part d'exercices guidés par niveau (1 → 10), et nombre d'élèves des classes choisies à ce niveau${known ? '' : ' (3e 2 : niveaux inconnus)'}.</p>
+      <p class="xs dim">Un élève très guidé peut recevoir un ou deux exercices de moins : ses guides prennent de la place.</p>`}` : '<p class="xs dim">Sans guides, la page tient plus de cartes.</p>'}
+  </div>`;
+}
+function gbars(counts) { return Array.from({ length: 10 }, (_, i) => { const l = i + 1, r = guideRatio(l, S.reach), n = counts[i];
+  return `<div class="gbar"><span class="xs faint num">${Math.round(r * 100)}%</span><div class="trk"><div class="fl" style="height:${Math.max(2, r * 100)}%"></div></div><span class="small" style="font-weight:500">${l}</span><span class="xs ${n ? '' : 'faint'} num">${n ? n + ' él.' : '—'}</span></div>`; }).join(''); }
+function sSettings() {
+  const sh = shares(); const nh = noHistory();
+  const ranges = bandRanges(S.diff === 'niveau' && S.type !== 'probleme' ? S.nLevels : 3);
+  const warn = [];
+  if (S.type === 'probleme' && !S.modes.ocrn) warn.push('Problème sans OCR multiligne : les élèves auront le palier accompagné ou guidé, aucun palier autonome.');
+  if (S.type === 'examen' && !S.modes.ocrn) warn.push('Examen sans OCR multiligne : seuls les tests objectifs et les exercices courts du gabarit seront gardés.');
+  if (S.diff !== 'commun') warn.push('Les niveaux bas reçoivent plus de Computer Vision, parmi les modes cochés.');
+  return `<div class="intro"><h2>Réglages</h2><p class="dim">Préremplis par le type « ${T().label} ». Ils valent pour toutes les classes et toutes les copies.</p></div>
+    <div class="sgrid">
+      <div class="panel col"><div class="field"><span class="lab">Nombre de pages</span><div class="seg">${[1, 2, 3, 4].map((p) => `<button class="${S.pages === p ? 'on' : ''}" data-pages="${p}">${p}</button>`).join('')}</div>
+        <span class="xs dim">Les pages fixent le plan, la durée en découle : <b class="num">≈ ${minutes()} min</b>.</span></div>
+        <div class="field"><span class="lab">Note</span><div class="row"><div class="seg"><button class="${S.note === 'control' ? 'on' : ''}" data-note="control">Contrôle noté</button><button class="${S.note === 'training' ? 'on' : ''}" data-note="training">Entraînement</button></div>
+          <div class="seg">${[5, 10, 20].map((b) => `<button class="${S.base === b ? 'on' : ''}" data-base="${b}">/${b}</button>`).join('')}</div></div></div>
+        <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin-top:4px"><span><b class="small">Anti-triche</b><br><span class="xs dim">Valeurs différentes entre voisins (4 jumelles), propositions mélangées.</span></span>
+          <button class="switch ${S.anticheat ? 'on' : ''}" data-act="anticheat" aria-label="Anti-triche" aria-pressed="${S.anticheat}"></button></div></div>
+      <div class="panel col"><span class="lab">Réponses des élèves <span class="xs faint" style="font-weight:400">· plusieurs choix possibles</span></span>
+        ${MODES.map(([k, l, d]) => `<button class="check ${S.modes[k] && modeAllowed(k) ? 'on' : ''}" data-mode="${k}" ${modeAllowed(k) ? '' : 'disabled'} aria-pressed="${!!S.modes[k]}"><span class="cb">${S.modes[k] && modeAllowed(k) ? '✓' : ''}</span>
+          <span><b><span class="sw" style="background:var(--${k === 'ocrn' ? 'ocrn' : k})"></span>${l}</b><br><span class="xs dim">${d}</span>${modeAllowed(k) ? '' : '<br><span class="xs" style="color:var(--warn)">grisé pour Flash</span>'}</span></button>`).join('')}
+        <div class="split" aria-label="Répartition des réponses">${sh.map(([k, , p]) => `<i style="width:${p}%;background:var(--${k === 'ocrn' ? 'ocrn' : k})"></i>`).join('')}</div>
+        <div class="legend">${sh.filter((x) => x[2]).map(([, l, p]) => `<span>${l} <b class="num">${p} %</b></span>`).join('')}</div>
+        <span class="xs faint">Répartition de la banque actuelle, ramenée aux modes cochés.</span></div>
+      <div class="panel col"><span class="lab">Différenciation</span>
+        ${[['commun', 'Sujet commun', 'les mêmes exercices pour tous, avec des jumelles'], ['niveau', S.type === 'probleme' ? 'Trois paliers' : 'Par niveau', S.type === 'probleme' ? 'accompagné (1 à 4), guidé (5 à 7), autonome (8 à 10)' : 'de 2 à 5 sujets, selon le niveau de chaque élève'], ['perso', 'Personnalisé', 'une copie par élève · Flash et Remédiation']]
+          .map(([k, l, d]) => `<button class="radio ${S.diff === k ? 'on' : ''}" data-diff="${k}" ${diffAllowed(k) ? '' : 'disabled'}><span class="r"></span><span><b>${l}</b><br><span class="xs dim">${d}</span></span></button>`).join('')}
+        ${S.diff === 'niveau' && S.type !== 'probleme' ? `<div class="row"><span class="small">Nombre de niveaux</span><div class="seg">${[2, 3, 4, 5].map((n) => `<button class="${S.nLevels === n ? 'on' : ''}" data-nl="${n}">${n}</button>`).join('')}</div></div>
+          <div class="row">${ranges.map((r, i) => `<span class="badge num">N${i + 1} : ${r[0]}–${r[1]}</span>`).join('')}</div>` : ''}
+        ${S.diff === 'niveau' && nh.length ? `<div class="alert ${S.split ? 'ok' : 'warn'}"><span>${nh.map((c) => c.name).join(', ')} : niveaux inconnus. ${S.split ? 'Répartition faite.' : ''}</span></div><button class="btn sm" data-act="split">${S.split ? 'Revoir la répartition' : 'Répartir les élèves'}</button>` : ''}</div>
+    </div>
+    ${guideBlock()}
+    ${warn.map((w) => `<div class="alert info"><span>${w}</span></div>`).join('')}`;
+}
+
+// ------------------------------------------------------------------ 4. plan
+function basePlan() {
+  const t = S.type, cases = !S.modes.ocrn;
+  const P = {
+    flash: [['1', 'Automatisme', 'E1.2', 'QCM ×2', 4, 3, 'bank', 'small'], ['2', 'Automatisme', 'E1.5', 'Réponse courte', 4, 3, 'bank', 'small'], ['3', 'Automatisme', 'E2.3', 'Tableau', 4, 4, 'adapt', 'small'], ['4', 'Automatisme', 'E1.12', 'Réponse courte', 4, 3, 'new', 'small'], ['5', 'Automatisme', 'E1.10', 'Relier', 4, 3, 'new', 'small']],
+    varie: [['1', 'Test objectif', 'E1.2, E1.5', 'QCM ×2', 4, 6, 'bank', 'small'], ['2', 'Renforcement', 'E1.5, E1.12', 'Composite 2 parties', 6, 9, 'adapt', 'big'], ['3', 'Renforcement', 'E2.3', 'Tableau', 4, 6, 'new', 'small'], ['4', 'Situation', 'E1.14, E2.3', cases ? 'Problème guidé' : 'Problème rédigé', 6, 10, 'new', 'big']],
+    probleme: [['1', 'Situation', 'E1.10 → E1.14, E2.3', 'Problème en 3 étapes', 20, 27, 'new', 'big']],
+    remediation: [['A', 'Groupe A · 11 élèves', 'E1.12', 'Jumelles des exercices ratés', '—', 9, 'bank', 'small'], ['B', 'Groupe B · 9 élèves', 'E1.10, E1.5', 'Composite 2 parties', '—', 9, 'new', 'big'], ['C', 'Groupe C · 8 élèves', 'E2.3, E2.6', 'Jumelles et tableau', '—', 9, 'bank', 'small'], ['D', 'Groupe D · 4 élèves sans lacune', 'E1.14', 'Approfondissement', '—', 12, 'adapt', 'big']],
+    examen: [['1', 'Test objectif', 'E1.2, E1.5, E2.6', 'Vrai-faux en grille', 8, 9, 'bank', 'small'], ['2', "Situation d'évaluation", 'E1.14, E2.3', cases ? 'Situation guidée' : 'Situation, grille CM1 à CP', 12, 18, 'new', 'big']],
+  }[t];
+  return P.map(([n, role, comps, fmt, pts, min, src, size]) => ({ n, role, comps, fmt, pts, min, src, size }));
+}
+const SRC = { bank: ['acc', 'Banque · relu par K&N'], adapt: ['vi', 'Adapté (nouvelle version)'], new: ['ok', 'Nouveau'] };
+const READY = [
+  { title: 'Cosinus et Pythagore · 1 page', by: 'relu par K&N', cov: 100, mode: '3 modes', uses: 14, flags: 0 },
+  { title: 'Triangle rectangle, révision', by: 'publié par un professeur', cov: 80, mode: 'CV et OCR simple', uses: 3, flags: 1 },
+];
+const CANDIDATES = [
+  { t: "Calculer BC connaissant AB et l'angle B (cos)", by: 'relu par K&N', fmt: 'Réponse courte', d: 'moyen', min: 5, flags: 0 },
+  { t: 'Échelle contre un mur : hauteur atteinte', by: 'publié par un professeur', fmt: 'Composite 2 parties', d: 'moyen', min: 8, flags: 0 },
+  { t: 'Rampe d’accès : angle avec le sol', by: 'publié par un professeur', fmt: 'Composite 3 parties', d: 'difficile', min: 10, flags: 2 },
+];
+function sPlan() {
+  const plan = basePlan().filter((r) => !S.removed.includes(r.n));
+  const tiers = S.diff === 'niveau' ? tierNames() : null;
+  const pts = plan.reduce((n, r) => n + (typeof r.pts === 'number' ? r.pts : 0), 0);
+  const min = plan.reduce((n, r) => n + r.min, 0);
+  const nNew = plan.filter((r) => r.src === 'new').length, nAd = plan.filter((r) => r.src === 'adapt').length;
+  const unmet = /qcm/i.test(S.prompt) && plan.some((r) => /QCM/.test(r.fmt));
+  const rc = readyCount();
+  return `${rc ? `<div class="col"><div class="row" style="justify-content:space-between"><h3>Des sujets prêts correspondent</h3><span class="xs faint">aucun appel à l'IA · jamais passés par ces classes</span></div>
+      <div class="grid ready-grid">${READY.map((r, i) => `<div class="panel col" style="${S.ready === i ? 'border:2px solid var(--accent)' : ''}"><b>${r.title}</b>
+        <span class="row" style="gap:4px"><span class="badge ${r.by.startsWith('relu') ? 'acc' : ''}">${r.by}</span><span class="badge">${r.cov} % des compétences</span><span class="badge">${r.mode}</span></span>
+        <span class="xs dim num">Utilisé ${r.uses} fois${r.flags ? ` · <span style="color:var(--warn)">${r.flags} signalement</span>` : ''}</span>
+        <div class="row"><button class="btn sm ${S.ready === i ? 'primary' : ''}" data-ready="${i}">${S.ready === i ? 'Choisi ✓' : 'Utiliser ce sujet'}</button></div></div>`).join('')}</div></div>
+      <div class="row"><span style="flex:1;border-top:1px solid var(--border)"></span><span class="small dim">ou un nouveau sujet</span><span style="flex:1;border-top:1px solid var(--border)"></span></div>` : ''}
+    <div class="row" style="justify-content:space-between"><div class="intro"><h3>Plan proposé</h3><p class="small dim">Fait par le script à partir du gabarit et de la banque${S.prompt ? ', amendé par l’IA d’après votre consigne' : ''}. Rien n'est encore écrit.</p></div>
+      ${tiers ? `<div class="seg">${tiers.map((t, i) => `<button class="${S.tier === i ? 'on' : ''}" data-tier="${i}">${t}</button>`).join('')}</div>` : ''}</div>
+    <div class="tbl-wrap"><table><thead><tr><th>n°</th><th>Rôle</th><th>Compétences</th><th>Format</th><th>Pts</th><th>Min</th><th>Source</th><th>Écrit</th><th></th></tr></thead><tbody>
+      ${plan.map((r) => `<tr><td class="n">${r.n}</td><td>${r.role}</td><td class="small">${r.comps}</td><td>${r.fmt}</td><td class="num">${r.pts}</td><td class="num">${r.min}</td>
+        <td><span class="badge ${SRC[r.src][0]}">${SRC[r.src][1]}</span></td><td class="xs dim">${r.src === 'bank' ? '—' : r.size === 'big' ? '1er appel (grande)' : '2e appel (comble)'}</td>
+        <td style="white-space:nowrap"><button class="btn sm subtle" data-replace="${r.n}">Remplacer</button><button class="btn sm subtle" data-remove="${r.n}">Retirer</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row"><button class="btn sm">+ Ajouter un exercice</button><button class="btn sm light" ${S.prompt ? '' : 'disabled'}>Revoir le plan avec l'IA</button>${S.removed.length ? '<button class="btn sm subtle" data-act="restore">Remettre les exercices retirés</button>' : ''}</div>
+    <div class="totals"><span>Total <b>${S.type === 'remediation' ? 'entraînement' : pts + ' pts'}</b></span><span>Durée <b class="num">≈ ${min} min</b></span><span>Pages <b>${S.pages}</b></span><span>À écrire <b>${nNew} nouveau${nNew > 1 ? 'x' : ''}, ${nAd} adapté${nAd > 1 ? 's' : ''}</b></span></div>
+    ${unmet ? '<div class="alert warn"><b>Consigne non suivie</b><span>« pas de QCM » : l’exercice 1 est un test objectif du gabarit. Remplacez-le ou gardez-le.</span></div>' : ''}
+    ${S.ready == null ? `<div class="alert info"><b>Estimation</b><span>≈ ${nNew * 22 + nAd * 12} k tokens · Opus · 1 sujet avant le vôtre · environ 8 minutes. Les grandes cartes sont écrites d'abord ; la place restante est comblée par la banque, puis par de petites cartes.</span></div>`
+      : '<div class="alert ok"><b>Sujet prêt choisi</b><span>Pas de rédaction : l’aperçu s’ouvre directement, avec de nouveaux jeux de valeurs.</span></div>'}`;
+}
+
+// ------------------------------------------------------------------ 5. aperçu (rédaction comprise)
+const PSTEPS = ['Grandes cartes · 1er appel (Opus)', 'Rendu et place restante', 'Comblement : banque, puis petites cartes · 2e appel', 'Vérification des maths (SymPy)', 'Lecture élève (goldfish) et relecture du sujet', 'Mise en page des jumelles'];
+function sWriting() {
+  const p = S.progress;
+  const blocks = [['big', 'Ex. 2 · composite', 2.2, 0], ['big', 'Ex. 4 · situation', 3, 0], ['bank', 'Ex. 1 · QCM (banque)', 1.2, 2], ['small', 'Ex. 3 · tableau (nouveau)', 1.4, 2]];
+  return `<div class="writing"><div class="col"><div class="intro"><h2>Rédaction en cours</h2><p class="dim">Vous pouvez fermer cette fenêtre : une notification arrivera quand le sujet sera prêt.</p></div>
+      <div class="pipe">${PSTEPS.map((s, i) => `<div class="pstep ${i < p ? 'done' : i === p ? 'busy' : ''}"><span class="d">${i < p ? '✓' : ''}</span><span>${s}</span></div>`).join('')}</div>
+      <div class="log">${['12:04 file : 1 sujet avant le vôtre', '12:05 grandes cartes écrites (ex. 2, ex. 4)', '12:06 rendu : 41 mm libres en bas de page', '12:07 banque : QCM 18 mm ; nouvelle carte de 21 mm écrite', '12:08 SymPy : 4 jumelles, tout juste', '12:09 goldfish et relecture : rien à signaler'].slice(0, p).join('<br>') || '…'}</div>
+      <div class="row"><button class="btn" data-act="closewin">Fermer, me prévenir</button></div></div>
+    <div class="col"><span class="small dim" style="text-align:center">La page se remplit : grandes cartes d'abord, petites ensuite</span>
+      <div class="fillpage">${blocks.map(([c, l, h, at]) => `<div class="blk ${p > at ? c : 'ghost'}" style="flex:${h}">${p > at ? l : (at ? 'place restante' : '')}</div>`).join('')}</div></div></div>`;
+}
+function runProgress() { if (S.timer) return; S.timer = setInterval(() => { S.progress++; if (S.progress >= 6) { clearInterval(S.timer); S.timer = null; S.done = true; toast('Sujet prêt'); } render(); }, 900); }
+function sPreview() {
+  if (!S.done && S.ready == null) return sWriting();
+  const iss = allIssues(); const tiers = S.diff === 'niveau' ? tierNames() : null;
+  return `<div class="checkbar">${iss.length ? iss.map((m) => `<span class="badge bad">${esc(m)}</span>`).join('') : '<span class="badge ok">✓ Tout est vérifié</span><span class="small dim">justesse · hauteurs · messages entiers</span>'}
+      <span style="flex:1"></span><button class="btn sm" data-act="undo" ${S.history.length ? '' : 'disabled'}>Annuler la dernière retouche</button></div>
+    <div class="pv-tools"><div class="seg">${[['eleve', 'Imprimé'], ['reponses', 'Réponses attendues'], ['micro', 'Micro-corrections'], ['erreurs', 'Erreurs reconnues']].map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-view="${k}">${l}</button>`).join('')}</div>
+      ${tiers ? `<label class="row small">Version <select id="ver">${tiers.map((t, i) => `<option value="${i}" ${S.version === i ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
+      <label class="row small">Élève type <select id="lvl">${[[2, 'niveau 2'], [4, 'niveau 4'], [8, 'niveau 8']].map(([v, l]) => `<option value="${v}" ${S.level === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="row small">Jumelle <div class="seg">${[0, 1, 2, 3].map((i) => `<button class="${S.twin === i ? 'on' : ''}" data-twin="${i}">J${i + 1}</button>`).join('')}</div></div>
+      <button class="btn sm subtle" data-act="corrige">Corrigé et jumelles</button></div>
+    <div class="pv ${S.selected ? '' : 'nosb'}"><div class="paper-wrap">${paper()}</div>${S.selected ? sidebar() : ''}</div>`;
+}
+const guided = () => S.guides && (S.guidesAll || guideRatio(S.level, S.reach) > 0);
+function paper() {
+  const prob = S.type === 'probleme'; const pal = prob ? (S.diff === 'niveau' ? S.version : 0) : null;
+  const cards = prob ? [card4(S.twin, pal)] : [card1(S.twin), card2(S.twin), card3(S.twin), card4(S.twin, S.modes.ocrn ? 2 : 1)];
+  return `<div class="paper"><span class="fid" style="top:8px;left:8px"></span><span class="fid" style="top:8px;right:8px"></span><span class="fid" style="bottom:8px;left:8px"></span><span class="fid" style="bottom:8px;right:8px"></span>
+    <div class="paper-head"><div><div class="h1">${prob ? 'Problème : l’échelle de Mariam' : 'Cosinus et Pythagore'}</div><div class="note">3e 1 · Nom : <span class="hand">Awa K.</span> · ${S.note === 'control' ? `Contrôle /${S.base}` : 'Entraînement'}</div></div><div class="dm" title="DataMatrix"></div></div>${cards.join('')}</div>`;
+}
+function cardWrap(id, num, pts, src, inner, codes) {
+  const tr = S.trying[id]; let band = '';
+  if (tr) band = `<div class="fband">${esc(S.fb[tr])}</div>`;
+  else if (S.view === 'micro') band = codes.map((c) => `<div class="fband"><span style="color:#888">si « ${esc(ERR[c].label)} » :</span> ${esc(S.fb[c])}</div>`).join('');
+  const ec = S.view === 'erreurs' ? `<div class="ecodes">${codes.map((c) => `<span class="ecode">${esc(ERR[c].label)}</span>`).join('')}</div>` : '';
+  return `<div class="card ${S.selected === id ? 'sel' : ''}" data-card="${id}" tabindex="0"><div class="chead"><span><span class="cnum">${num}</span><span class="tag ${src}">${{ bank: 'banque', adapt: 'adapté', new: 'nouveau' }[src]}</span></span>
+    <span class="cpts">${S.note === 'control' ? `/ ${pts} pt${pts > 1 ? 's' : ''}` : ''}</span></div>${inner}${band}${ec}</div>`;
+}
+const Q1 = { stem: 'Dans le triangle ABC rectangle en A, cos(ABC) est égal à :', opts: [['AB/BC', null], ['AC/BC', 'trigo.cote_oppose'], ['BC/AB', 'trigo.rapport_inverse'], ['AB/AC', 'trigo.tangente']] };
+function card1(tw) {
+  const order = S.anticheat ? DISPO[tw] : [0, 1, 2, 3]; const tr = S.trying.ex1;
+  const opts = order.map((i) => { const [o, code] = Q1.opts[i]; let cls = 'box'; if (tr && tr === code) cls += ' ticked crossed'; if ((tr || S.view === 'reponses') && code === null) cls += ' fill-ok'; return `<span class="opt"><span class="${cls}"></span>${o}</span>`; }).join('');
+  return cardWrap('ex1', 'Exercice 1', S.pts.ex1, 'bank', `<p>${Q1.stem}</p>${guided() ? `<div class="guide">Aide : ${esc(S.guidesTxt.F4)}</div>` : ''}<div class="opts">${opts}</div>`, ['trigo.cote_oppose', 'trigo.rapport_inverse', 'trigo.tangente']);
+}
+function card2(tw) {
+  const t = TW.ex2[tw], bad = check2(t).length; const cos = bad ? '?' : frac(t.a, t.h); const ang = bad ? '?' : Math.round(Math.acos(t.a / t.h) * 180 / Math.PI);
+  const tr = S.trying.ex2; const v = S.view;
+  const w = { 'trigo.rapport_inverse': [frac(t.h, t.a), null], 'trigo.cote_oppose': [`√${t.h * t.h - t.a * t.a}/${t.h}`, null], 'calc.radians': [null, fr(Math.acos(t.a / t.h), 2)], 'frac.non_simplifiee': [`${t.a}/${t.h}`, null] }[tr] || [null, null];
+  const A = tr ? `<span class="ans"><span class="hand">${w[0] ?? cos}</span></span>${w[0] && w[0] !== cos ? `<span class="mark-x">✕</span><span class="redval">→ ${cos}</span>` : ''}` : `<span class="ans">${v === 'reponses' ? `<span class="exp">${cos}</span>` : ''}</span>`;
+  const B = tr ? `<span class="ans"><span class="hand">${w[1] ?? ang}</span></span>${w[1] ? `<span class="mark-x">✕</span><span class="redval">→ ${ang}°</span>` : ''}` : `<span class="ans">${v === 'reponses' ? `<span class="exp">${ang}</span>` : ''}</span>`;
+  return cardWrap('ex2', 'Exercice 2', S.pts.ex2, 'adapt', `<p>${esc(S.stmt2).replace('{a}', t.a).replace('{h}', t.h)}</p><p class="step-q">a) Calcule cos(ABC), sous forme de fraction irréductible. ${A}</p><p class="step-q">b) Donne la mesure de l'angle ABC, arrondie au degré. ${B} °</p>`,
+    ['trigo.rapport_inverse', 'trigo.cote_oppose', 'frac.non_simplifiee', 'calc.radians']);
+}
+function card3(tw) {
+  const rows = TW.ex3[tw], tr = S.trying.ex3;
+  const cell = (r, j) => { if (r[j] != null) return `<td>${r[j]}</td>`; const [x, y, z] = r; const res = j === 2 ? Math.sqrt(x * x + y * y) : j === 1 ? Math.sqrt(z * z - x * x) : Math.sqrt(z * z - y * y);
+    if (tr && j !== 2) return `<td><span class="hand">${fr(Math.sqrt(j === 1 ? z * z + x * x : z * z + y * y), 1)}</span><span class="redval">→ ${res}</span></td>`;
+    return `<td>${S.view === 'reponses' || tr ? `<span class="exp">${res}</span>` : '&nbsp;'}</td>`; };
+  return cardWrap('ex3', 'Exercice 3', S.pts.ex3, 'new', `<p>Chaque ligne décrit un triangle ABC rectangle en A (cm). Complète le tableau.</p><table class="ptable"><tr><th>AB</th><th>AC</th><th>BC</th></tr>${rows.map((r) => `<tr>${[0, 1, 2].map((j) => cell(r, j)).join('')}</tr>`).join('')}</table>`, ['pyth.somme', 'pyth.hypotenuse']);
+}
+function card4(tw, pal) {
+  const t = TW.ex4[tw], bad = check4(t).length; const h = bad ? NaN : Math.sqrt(t.L * t.L - t.d * t.d), c = t.d / t.L, ang = Math.acos(c) * 180 / Math.PI, safe = ang >= 70 && ang <= 80;
+  const tr = S.trying.ex4, v = S.view; const prob = S.type === 'probleme';
+  const sup = `<div class="support">Mariam est électricienne à Yamoussoukro. Elle pose le pied de son échelle de <b>${fr(t.L, 1)} m</b> à <b>${fr(t.d, 1)} m</b> du mur, sur un sol horizontal. Une échelle est sûre si elle fait avec le sol un angle entre 70° et 80°. Table : cos 70° ≈ 0,34 ; cos 75° ≈ 0,26 ; cos 80° ≈ 0,17.</div>`;
+  const ref = !prob && guided() ? '<div class="guide ref">Aide : voir l’exercice 1.</div>' : '';
+  const auto = prob ? pal === 2 && S.modes.ocrn : S.modes.ocrn;
+  const exp = (x) => (v === 'reponses' ? `<span class="exp">${x}</span>` : '');
+  let body;
+  if (auto) {
+    body = `${sup}<p>À quelle hauteur arrive le haut de l'échelle ? L'échelle est-elle sûre ? Justifie.</p>
+      ${tr ? `<p class="hand" style="margin:4px 0">${tr === 'pyth.somme' ? `h² = ${fr(t.L, 1)}² + ${fr(t.d, 1)}², h ≈ ${fr(Math.sqrt(t.L * t.L + t.d * t.d), 1)} m` : `h = ${fr(h, 1)} m ; cos = ${fr(c, 2)}`}</p><span class="redval">→ h = ${fr(h, 1)} m ; angle ≈ ${Math.round(ang)}° : ${safe ? 'sûre' : 'pas sûre'}</span>`
+        : v === 'reponses' ? `<p class="exp" style="margin:4px 0">h = ${fr(h, 1)} m ; cos = ${fr(c, 2)} ; angle ≈ ${Math.round(ang)}° : ${safe ? 'sûre' : 'pas sûre'}.</p>` : ''}
+      <div class="lines"></div><div class="lines"></div><div class="lines"></div>`;
+  } else {
+    const hint = (s) => (prob && pal === 0 && S.guides ? `<div class="guide">Coup de pouce : ${s}</div>` : '');
+    body = `${sup}<p class="step-q">a) Calcule la hauteur atteinte par l'échelle. <span class="ans">${tr === 'pyth.somme' ? `<span class="hand">${fr(Math.sqrt(t.L * t.L + t.d * t.d), 1)}</span>` : exp(fr(h, 1))}</span> m${tr === 'pyth.somme' ? `<span class="mark-x">✕</span><span class="redval">→ ${fr(h, 1)} m</span>` : ''}</p>
+      ${hint("le mur et le sol forment un angle droit : l'échelle est l'hypoténuse.")}<p class="step-q">b) Calcule le cosinus de l'angle avec le sol. <span class="ans">${exp(fr(c, 2))}</span></p>${hint(esc(S.guidesTxt.F4))}
+      <p class="step-q">c) L'échelle est-elle sûre ? <span class="opt" style="display:inline-flex"><span class="box ${v === 'reponses' && safe ? 'fill-ok' : ''}"></span>oui</span> &nbsp; <span class="opt" style="display:inline-flex"><span class="box ${v === 'reponses' && !safe ? 'fill-ok' : ''}"></span>non</span></p>`;
+  }
+  return cardWrap('ex4', prob ? 'Problème' : 'Exercice 4', prob ? 20 : S.pts.ex4, 'new', ref + body, ['pyth.somme', 'trigo.cote_oppose', 'raison.conclusion']);
+}
+
+// ------------------------------------------------------------------ barre latérale
+const EXMETA = {
+  ex1: { title: 'Exercice 1 · Test objectif', src: 'bank', comps: 'E1.2, E1.5', wrong: [['trigo.cote_oppose', 'Coche AC/BC'], ['trigo.rapport_inverse', 'Coche BC/AB'], ['trigo.tangente', 'Coche AB/AC']] },
+  ex2: { title: 'Exercice 2 · Renforcement', src: 'adapt', comps: 'E1.5, E1.12', wrong: [['trigo.rapport_inverse', 'Écrit h/a'], ['trigo.cote_oppose', 'Prend le côté opposé'], ['frac.non_simplifiee', 'Ne simplifie pas'], ['calc.radians', 'Calculatrice en radians']] },
+  ex3: { title: 'Exercice 3 · Renforcement', src: 'new', comps: 'E2.3', wrong: [['pyth.somme', 'Additionne au lieu de soustraire']] },
+  ex4: { title: 'Exercice 4 · Situation', src: 'new', comps: 'E1.14, E2.3', wrong: [['pyth.somme', 'Additionne les carrés pour h'], ['raison.conclusion', 'Oublie de conclure']] },
+};
+function sidebar() {
+  const id = S.selected, m = EXMETA[id]; if (!m) return '';
+  const bad = id === 'ex2' ? TW.ex2.some((t) => check2(t).length) : id === 'ex4' ? TW.ex4.some((t) => check4(t).length) : false;
+  return `<aside class="sb" aria-label="Retoucher l'exercice"><div class="sb-head"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${id === 'ex4' && S.type === 'probleme' ? 'Problème · situation à paliers' : m.title}</b><button class="btn sm subtle" data-act="closesb" aria-label="Fermer">✕</button></div>
+      <div class="row" style="gap:4px"><span class="badge ${SRC[m.src][0]}">${SRC[m.src][1]}</span><span class="badge">${m.comps}</span><span class="badge ${bad ? 'bad' : 'ok'}">${bad ? '✕ justesse' : '✓ juste'}</span><span class="badge ok">✓ tient</span></div>
+      <div class="try"><b class="small">Essayer comme un élève</b><span class="xs dim">Choisissez une erreur : la carte s'affiche telle que l'élève la recevra corrigée.</span>
+        <label><input type="radio" name="try" value="" ${!S.trying[id] ? 'checked' : ''}> Réponse juste</label>
+        ${m.wrong.map(([c, l]) => `<label><input type="radio" name="try" value="${c}" ${S.trying[id] === c ? 'checked' : ''}> ${l} <span class="xs faint">(${ERR[c].label})</span></label>`).join('')}</div></div>
+    <div class="tabs">${[['enonce', 'Énoncé'], ['reponses', 'Réponses'], ['micro', 'Micro-corr.'], ['guides', 'Guides'], ['bareme', 'Barème'], ['ia', 'IA']].map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
+    <div class="sb-body">${tabBody(id)}</div></aside>`;
+}
+function tabBody(id) {
+  const m = EXMETA[id];
+  if (S.tab === 'enonce') {
+    if (id === 'ex2') return `<div class="field"><span class="lab">Énoncé</span><textarea id="stmt2">${esc(S.stmt2)}</textarea><span class="xs faint">{a} et {h} prennent les valeurs de chaque jumelle.</span></div>
+      <div class="field"><span class="lab">Jumelles (a &lt; h, cos simplifiable)</span><table class="twins"><thead><tr><th></th><th>a</th><th>h</th><th>cos</th><th>angle</th></tr></thead><tbody>
+      ${TW.ex2.map((t, i) => { const b = check2(t).length; return `<tr style="${S.twin === i ? 'background:var(--accent-soft)' : ''}"><td><b>J${i + 1}</b></td><td><input type="number" data-tw="ex2.${i}.a" value="${t.a}"></td><td><input type="number" data-tw="ex2.${i}.h" value="${t.h}"></td>
+        <td class="num">${b ? '<span class="badge bad">✕</span>' : frac(t.a, t.h)}</td><td class="num">${b ? '' : Math.round(Math.acos(t.a / t.h) * 180 / Math.PI) + '°'}</td></tr>`; }).join('')}</tbody></table>
+      <span class="xs dim">Essayez a = 12 : la ligne passe au rouge et la validation se bloque.</span><button class="btn sm" data-act="redraw">Tirer d'autres jeux</button></div>`;
+    if (id === 'ex4') return `<div class="field"><span class="lab">Jumelles de la situation</span><table class="twins"><thead><tr><th></th><th>L</th><th>d</th><th>h</th><th>angle</th></tr></thead><tbody>
+      ${TW.ex4.map((t, i) => { const b = check4(t).length, h = Math.sqrt(t.L * t.L - t.d * t.d), a = Math.acos(t.d / t.L) * 180 / Math.PI; return `<tr><td><b>J${i + 1}</b></td><td><input type="number" step="0.1" data-tw="ex4.${i}.L" value="${t.L}"></td><td><input type="number" step="0.1" data-tw="ex4.${i}.d" value="${t.d}"></td>
+        <td class="num">${b ? '<span class="badge bad">✕</span>' : fr(h, 1)}</td><td class="num">${b ? '' : Math.round(a) + '° ' + (a >= 70 && a <= 80 ? '<span class="badge ok">sûre</span>' : '<span class="badge warn">pas sûre</span>')}</td></tr>`; }).join('')}</tbody></table>
+      <span class="xs dim">La conclusion change d'une jumelle à l'autre : le corrigé par jumelle la donne.</span></div>`;
+    return `<div class="field"><span class="lab">Énoncé</span><textarea>${id === 'ex1' ? Q1.stem : 'Chaque ligne décrit un triangle ABC rectangle en A (cm). Complète le tableau.'}</textarea></div><p class="xs dim">${id === 'ex1' ? 'Exercice de la banque : le retoucher crée une nouvelle version (décision 18).' : 'Valeurs tirées parmi des triplets pythagoriciens.'}</p>`;
+  }
+  if (S.tab === 'reponses') return `<div class="field"><span class="lab">Réponse attendue</span><span class="small">${{ ex1: 'AB/BC', ex2: 'a) a/h irréductible · b) arccos(a/h) au degré', ex3: 'côté manquant par Pythagore', ex4: 'h = √(L² − d²) ; cos = d/L ; conclusion' }[id]}</span><span class="xs faint">Calculée par SymPy pour chaque jumelle.</span></div>
+    <div class="field"><span class="lab">Mauvaises réponses prévues</span>${m.wrong.map(([c, l]) => `<div class="row" style="flex-wrap:nowrap"><span class="small" style="flex:1">${l}</span><select style="width:190px">${Object.entries(ERR).map(([k, e]) => `<option ${k === c ? 'selected' : ''}>${e.label}</option>`).join('')}</select></div>`).join('')}<span class="xs faint">Code choisi dans la liste fermée de la taxonomie.</span></div>`;
+  if (S.tab === 'micro') return m.wrong.map(([c, l]) => { const n = S.fb[c].length, li = Math.ceil(n / BAND_LINE);
+    return `<div class="field"><span class="lab">${ERR[c].label} <span class="xs faint">· ${l}</span></span><textarea data-fb="${c}" rows="2">${esc(S.fb[c])}</textarea>
+      <div class="meter"><span class="num faint">${n} caractères</span><span class="badge ${li <= 1 ? 'ok' : li === 2 ? 'warn' : 'bad'}" data-meter="${c}">${li <= 1 ? 'tient sur une ligne' : li === 2 ? 'deux lignes' : 'trop long'}</span></div></div>`; }).join('') + '<p class="xs dim">Cochez une erreur dans « Essayer comme un élève » pour voir la bande imprimée.</p>';
+  if (S.tab === 'guides') return `<div class="field"><span class="lab">Guide <span class="badge gd">clé F4</span></span><textarea data-guide="F4">${esc(S.guidesTxt.F4)}</textarea></div>
+    <div class="alert info"><span>Servi aux exercices 1, 2 et 4, imprimé <b>une seule fois</b>, à l'exercice 1. L'exercice 4 affiche « voir l'exercice 1 ».</span></div><p class="xs dim">Changez « Élève type » au-dessus de la page pour voir qui le reçoit.</p>`;
+  if (S.tab === 'bareme') return `<div class="field"><span class="lab">Points</span><input type="number" min="1" max="20" data-pts="${id}" value="${S.pts[id] ?? 4}"></div>
+    <div class="field"><span class="lab">Format de réponse</span><select>${[['QCM', 'cv'], ['Réponse courte', 'ocr1'], ['Tableau', 'ocr1'], ['Rédaction', 'ocrn']].map(([f, k]) => `<option ${S.modes[k] ? '' : 'disabled'}>${f}${S.modes[k] ? '' : ' (mode non coché)'}</option>`).join('')}</select></div>`;
+  return `<div class="chips">${['plus court', 'plus facile', 'plus difficile', 'autre contexte', 'sans contexte'].map((c) => `<button class="chip" data-aichip="${c}">${c}</button>`).join('')}</div>
+    <textarea id="aiask" placeholder="Ex. : remplace l'échelle par une rampe pour fauteuil roulant.">${esc(S.aiAsk)}</textarea>
+    <div class="row" style="justify-content:space-between"><span class="xs faint">1 appel, cet exercice seulement · ≈ 6 k tokens</span><button class="btn sm violet" data-act="ask" ${S.aiState === 'busy' ? 'disabled' : ''}>${S.aiState === 'busy' ? 'En cours…' : 'Demander'}</button></div>
+    ${S.aiState === 'done' ? `<div class="proposal"><b>Proposition</b><span>${id === 'ex2' ? 'ABC est rectangle en A. AB = {a} cm, BC = {h} cm.' : 'Nouvelle version, revérifiée : ✓ juste, ✓ tient.'}</span><div class="row"><button class="btn sm primary" data-act="accept">Garder</button><button class="btn sm" data-act="reject">Refuser</button></div></div>` : ''}`;
+}
+
+// ------------------------------------------------------------------ modales
+function modal(html) { $('#modal').innerHTML = html ? `<div class="modal-bg" data-act="closemodal"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>` : ''; }
+function splitModal() {
+  const n = S.nLevels, names = ['Aya', 'Brice', 'Chantal', 'Daouda', 'Esther', 'Fofana', 'Grâce', 'Hamed', 'Ines', 'Jules', 'Kadi', 'Léa'];
+  if (!S.split || S.split.length !== n) { S.split = Array.from({ length: n }, () => []); names.forEach((s) => S.split[Math.floor((n - 1) / 2)].push(s)); }
+  const ranges = bandRanges(n);
+  modal(`<div class="row" style="justify-content:space-between"><h3>Répartir les élèves de 3e 2</h3><button class="btn sm subtle" data-act="closemodal">✕</button></div>
+    <p class="small dim">Aucun sujet corrigé : tout le monde part au niveau moyen. Déplacez ceux que vous connaissez.</p>
+    <div class="bands">${S.split.map((b, i) => `<div class="band"><b class="small">Niveau ${i + 1} <span class="faint">(${ranges[i][0]}–${ranges[i][1]})</span></b>
+      ${b.map((s) => `<div class="stu"><button data-mv="${s}|${i}|-1" aria-label="Niveau inférieur" ${i === 0 ? 'disabled' : ''}>◀</button><span>${s}</span><button data-mv="${s}|${i}|1" aria-label="Niveau supérieur" ${i === n - 1 ? 'disabled' : ''}>▶</button></div>`).join('')}
+      <span class="xs faint num">${b.length} élève${b.length > 1 ? 's' : ''}</span></div>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="closemodal">Valider la répartition</button></div>`);
+}
+function corrigeModal() {
+  modal(`<div class="row" style="justify-content:space-between"><h3>Corrigé du professeur</h3><button class="btn sm subtle" data-act="closemodal">✕</button></div>
+    <p class="small dim">Un corrigé unique avec ses étapes et son barème, puis les réponses de chaque jumelle.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Jumelle</th><th>Ex. 2 a</th><th>Ex. 2 b</th><th>Ex. 3</th><th>Ex. 4 : h</th><th>Ex. 4 : sûre ?</th></tr></thead><tbody>
+    ${[0, 1, 2, 3].map((i) => { const t = TW.ex2[i], u = TW.ex4[i], r = TW.ex3[i], a = Math.acos(u.d / u.L) * 180 / Math.PI;
+      return `<tr><td><b>J${i + 1}</b></td><td class="num">${check2(t).length ? '—' : frac(t.a, t.h)}</td><td class="num">${check2(t).length ? '—' : Math.round(Math.acos(t.a / t.h) * 180 / Math.PI) + '°'}</td>
+      <td class="num">${Math.hypot(r[0][0], r[0][1])} ; ${Math.sqrt(r[1][2] ** 2 - r[1][0] ** 2)} ; ${Math.sqrt(r[2][2] ** 2 - r[2][1] ** 2)}</td><td class="num">${fr(Math.sqrt(u.L * u.L - u.d * u.d), 1)} m</td><td>${Math.round(a)}° · ${a >= 70 && a <= 80 ? 'oui' : 'non'}</td></tr>`; }).join('')}</tbody></table></div>`);
+}
+function replaceModal(n) {
+  modal(`<div class="row" style="justify-content:space-between"><h3>Remplacer l'exercice ${n}</h3><button class="btn sm subtle" data-act="closemodal">✕</button></div>
+    <p class="small dim">Trois candidats de la banque commune : mêmes compétences, format parmi les modes cochés, pas encore faits par ces classes. Indigo exclu.</p>
+    ${CANDIDATES.map((c) => `<div class="panel row" style="justify-content:space-between"><div class="col" style="gap:4px;min-width:0;flex:1"><b class="small">${c.t}</b><span class="row" style="gap:4px"><span class="badge ${c.by.startsWith('relu') ? 'acc' : ''}">${c.by}</span><span class="badge">${c.fmt}</span><span class="badge">${c.d}</span><span class="badge num">${c.min} min</span>${c.flags >= 2 ? '<span class="badge bad">signalé 2 fois : hors du choix automatique</span>' : ''}</span></div><button class="btn sm" data-act="closemodal">Choisir</button></div>`).join('')}
+    <div class="row"><button class="btn sm light" data-act="closemodal">Écrire un nouvel exercice avec l'IA</button></div>`);
+}
+function readyModal() {
+  modal(`<div class="row" style="justify-content:space-between"><h3>C'est prêt</h3><button class="btn sm subtle" data-act="closemodal">✕</button></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Classe</th><th>Copies</th><th>Date</th><th></th></tr></thead><tbody>
+    ${selClasses().map((c) => `<tr><td><b>${c.name}</b></td><td class="num">${c.n}</td><td><input type="text" placeholder="facultative" style="max-width:130px"></td><td style="white-space:nowrap"><button class="btn sm">Imprimer</button><button class="btn sm subtle" data-act="corrige">Corrigé</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="alert ok"><span>2 exercices nouveaux et 1 adapté publiés dans la banque commune (badge « publié par un professeur »), partis dans git. La consigne libre n'est pas publiée.</span></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="restart">Créer un autre sujet</button><button class="btn primary" data-act="closemodal">Fermer</button></div>`);
+}
+
+// ------------------------------------------------------------------ événements
+function go(i) { S.step = i; S.maxStep = Math.max(S.maxStep, i); render(); }
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act],[data-go],[data-cls],[data-type],[data-pages],[data-note],[data-base],[data-mode],[data-diff],[data-nl],[data-tier],[data-ready],[data-replace],[data-remove],[data-view],[data-twin],[data-card],[data-tab],[data-chip],[data-aichip],[data-mv]');
+  if (!el) return; const d = el.dataset;
+  if (d.act === 'closemodal' && el.classList.contains('modal-bg') && e.target !== el) return;
+  if (d.go != null) { if (+d.go <= S.maxStep) { S.step = +d.go; render(); } return; }
+  if (d.cls) { S.classes = S.classes.includes(d.cls) ? S.classes.filter((x) => x !== d.cls) : [...S.classes, d.cls]; S.split = null; render(); return; }
+  if (d.type) { S.type = d.type; applyDefaults(); S.removed = []; S.tier = 0; S.version = 0; S.ready = null; render(); return; }
+  if (d.pages) { S.pages = +d.pages; render(); return; }
+  if (d.note) { S.note = d.note; render(); return; }
+  if (d.base) { S.base = +d.base; render(); return; }
+  if (d.mode) { S.modes[d.mode] = !S.modes[d.mode]; render(); return; }
+  if (d.diff) { S.diff = d.diff; render(); return; }
+  if (d.nl) { S.nLevels = +d.nl; S.split = null; render(); return; }
+  if (d.tier) { S.tier = +d.tier; render(); return; }
+  if (d.ready) { S.ready = S.ready === +d.ready ? null : +d.ready; render(); return; }
+  if (d.replace) { replaceModal(d.replace); return; }
+  if (d.remove) { S.removed.push(d.remove); render(); toast('Exercice retiré du plan'); return; }
+  if (d.view) { S.view = d.view; render(); return; }
+  if (d.twin) { S.twin = +d.twin; render(); return; }
+  if (d.card) { S.selected = d.card; S.aiState = null; render(); return; }
+  if (d.tab) { S.tab = d.tab; render(); return; }
+  if (d.chip) { S.prompt = (S.prompt ? S.prompt.replace(/\s*$/, '') + ', ' : '') + d.chip; $('#prompt').value = S.prompt; $('#pcount').textContent = `${S.prompt.length} / 1000`; return; }
+  if (d.aichip) { S.aiAsk = d.aichip; render(); return; }
+  if (d.mv) { const [s, i, dir] = d.mv.split('|'); S.split[+i] = S.split[+i].filter((x) => x !== s); S.split[+i + +dir].push(s); splitModal(); return; }
+  switch (d.act) {
+    case 'next': if (blocker()) return; if (S.step === 4) { readyModal(); return; } go(S.step + 1); break;
+    case 'back': if (S.step === 0) { toast('Maquette : rien à annuler'); break; } S.step--; render(); break;
+    case 'restart': clearInterval(S.timer); Object.assign(S, { step: 0, maxStep: 0, type: null, progress: 0, done: false, timer: null, ready: null, trying: {}, removed: [] }); modal(''); render(); break;
+    case 'toplan': if (S.step === 0 && !S.type) return; go(3); break;
+    case 'shortcut': toast('Maquette : liste des sujets, puis plan prérempli'); break;
+    case 'suggest': S.comps = ['E1.10', 'E1.12', 'E1.14', 'E2.6']; render(); toast('Compétences à revoir d’après la courbe de l’oubli'); break;
+    case 'clear': S.comps = []; render(); break;
+    case 'guides': S.guides = !S.guides; render(); break;
+    case 'anticheat': S.anticheat = !S.anticheat; render(); break;
+    case 'split': splitModal(); break;
+    case 'closemodal': modal(''); render(); break;
+    case 'restore': S.removed = []; render(); break;
+    case 'closewin': toast('Notification quand le sujet sera prêt'); break;
+    case 'closesb': S.selected = null; render(); break;
+    case 'undo': undo(); break;
+    case 'corrige': corrigeModal(); break;
+    case 'redraw': snapshot(); TW.ex2 = [{ a: 2, h: 7 }, { a: 5, h: 8 }, { a: 7, h: 10 }, { a: 3, h: 7 }]; render(); toast('Nouveaux jeux tirés, revérifiés'); break;
+    case 'ask': S.aiState = 'busy'; render(); setTimeout(() => { S.aiState = 'done'; render(); }, 1400); break;
+    case 'accept': snapshot(); if (S.selected === 'ex2') S.stmt2 = 'ABC est rectangle en A. AB = {a} cm, BC = {h} cm.'; S.aiState = null; render(); toast('Version gardée, revérifiée'); break;
+    case 'reject': S.aiState = null; render(); break;
+  }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.comp) { S.comps = t.checked ? [...S.comps, t.dataset.comp] : S.comps.filter((x) => x !== t.dataset.comp); render(); return; }
+  if (t.id === 'gall') { S.guidesAll = t.checked; render(); return; }
+  if (t.id === 'ver') { S.version = +t.value; render(); return; }
+  if (t.id === 'lvl') { S.level = +t.value; render(); return; }
+  if (t.name === 'try') { S.trying[S.selected] = t.value || undefined; render(); return; }
+  if (t.dataset.tw) { const [ex, i, k] = t.dataset.tw.split('.'); snapshot(); TW[ex][+i][k] = parseFloat(t.value); render(); return; }
+  if (t.dataset.pts) { snapshot(); S.pts[t.dataset.pts] = +t.value; render(); return; }
+  if (t.id === 'stmt2') { snapshot(); S.stmt2 = t.value; render(); return; }
+  if (t.dataset.fb) { snapshot(); S.fb[t.dataset.fb] = t.value; render(); return; }
+  if (t.dataset.guide) { snapshot(); S.guidesTxt[t.dataset.guide] = t.value; render(); return; }
+  if (t.id === 'reach') render();
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'prompt') { S.prompt = t.value; $('#pcount').textContent = `${S.prompt.length} / 1000`; }
+  if (t.id === 'reach') { S.reach = +t.value; $('#reachv').textContent = `${S.reach} %`; $('#gbars').innerHTML = gbars(levelCounts()); }
+  if (t.id === 'aiask') S.aiAsk = t.value;
+  if (t.dataset.fb) { const n = t.value.length, li = Math.ceil(n / BAND_LINE), m = document.querySelector(`[data-meter="${t.dataset.fb}"]`);
+    if (m) { m.className = `badge ${li <= 1 ? 'ok' : li === 2 ? 'warn' : 'bad'}`; m.textContent = li <= 1 ? 'tient sur une ligne' : li === 2 ? 'deux lignes' : 'trop long'; m.previousElementSibling.textContent = `${n} caractères`; } }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.card) { S.selected = e.target.dataset.card; render(); } if (e.key === 'Escape') modal(''); });
+render();
+</script>
+
+</body>
+</html>

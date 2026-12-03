@@ -2,12 +2,15 @@
 
 Usage (depuis la racine du dépôt, sur le Mac) :
     backend/.venv/bin/python backend/scripts/vague.py [corriger] [apprecier] [tout]
-        [--moteur haiku|luna|terra] [--devoir ID] [--classe ID] [--essai]
+        [--moteur haiku|sonnet|luna|terra] [--devoir ID] [--classe ID] [--essai]
         [--nas [--hote UTILISATEUR@HOTE]]
 
     corriger   réponses écrites « correction en attente », par exercice, avec leur
                micro-correction rédigée ;
-    apprecier  synthèse de l'appréciation des copies finalisées qui l'attendent ;
+    apprecier  synthèse de l'appréciation des copies finalisées qui l'attendent, puis
+               appréciations manuscrites demandées (menu du lot) et bilans de classe,
+               rédigés par settings.appreciation_engine (et son effort), puis écrits à
+               la main par l'API de ~/handwriting (pour le NAS aussi : sur le Mac) ;
     tout       les deux, dans cet ordre (défaut).
 
 `--essai` montre les paquets sans appeler le moteur ni rien écrire. Une vague
@@ -48,12 +51,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         bilan = vague.run(db, args.taches, moteur=args.moteur, devoir=args.devoir,
                           classe=args.classe, essai=args.essai)
+        if not args.essai and not bilan.arret and (bilan.appreciations or bilan.bilans):
+            _ecrire_a_la_main(db, args.devoir)
     finally:
         if args.essai:
             db.rollback()
         db.close()
     print("\n" + ("Essai : rien n'a été écrit.\n" if args.essai else "") + bilan.texte())
     return 1 if bilan.arret else 0
+
+
+def _ecrire_a_la_main(db, devoir: str | None) -> None:
+    """Appréciations rédigées : chaque page écrite par l'API manuscrite, puis les PDF."""
+    from app.models import Assessment
+    from app.services import handwritten
+    q = db.query(Assessment).filter(Assessment.class_appreciation_json.isnot(None))
+    if devoir:
+        q = q.filter(Assessment.id == devoir)
+    for assessment in q.all():
+        out = handwritten.ecrire(db, assessment, log=print)
+        if out["ecrits"]:
+            vague._publish_appreciations(db, {assessment.id}, print)
 
 
 if __name__ == "__main__":

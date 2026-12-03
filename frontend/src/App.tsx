@@ -5,8 +5,9 @@ import {
 import {
   BookOpenCheck, ClipboardList, Factory, GraduationCap, LayoutDashboard, Library, LogOut,
   Building2, Moon, ScanLine, ScanText, Settings as SettingsIcon, SlidersHorizontal, Sun, Target, Users, UserCog, FileText, Hammer,
+  MessagesSquare, CalendarDays,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, getToken, setToken, zoneOf } from './api'
 import { APP_VERSION } from './version'
@@ -33,6 +34,11 @@ import HeaderFilters from './components/HeaderFilters'
 import ScanProblemsModal from './components/ScanProblemsModal'
 import { useAppState, type Teaching } from './state/AppState'
 
+// Messagerie et agenda commerciaux (édition centre, admin) : service local du dépôt entreprise,
+// relayé par Vite sous /kn. Chargés à la demande pour ne pas alourdir l'application des profs.
+const KnMessages = lazy(() => import('./pages/kn/Messages'))
+const KnAgenda = lazy(() => import('./pages/kn/Agenda'))
+
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; centre?: boolean }
 
 // Onglets utilisateur, en haut de la barre latérale (prof, et admin qui teste
@@ -51,6 +57,8 @@ const NAV: NavItem[] = [
 // centre), puis, sous un séparateur, l'administration (admin seul).
 const NAV_ATELIER: NavItem = { to: '/atelier', label: 'Atelier', icon: Factory, centre: true }
 const NAV_ADMIN: NavItem[] = [
+  { to: '/admin/messages', label: 'Messages', icon: MessagesSquare, centre: true },
+  { to: '/admin/agenda', label: 'Agenda', icon: CalendarDays, centre: true },
   { to: '/admin/etablissements', label: 'Établissements', icon: Building2, centre: true },
   { to: '/admin/utilisateurs', label: 'Utilisateurs', icon: UserCog },
   { to: '/exercices', label: 'Exercices', icon: BookOpenCheck },
@@ -235,6 +243,8 @@ export default function App() {
 
           {/* administration */}
           {isAdmin && <>
+            {centre && <Route path="/admin/messages" element={<Suspense fallback={<Loader m="xl" />}><KnMessages /></Suspense>} />}
+            {centre && <Route path="/admin/agenda" element={<Suspense fallback={<Loader m="xl" />}><KnAgenda /></Suspense>} />}
             {centre && <Route path="/admin/etablissements" element={<Establishments mode="admin" />} />}
             {centre && <Route path="/admin/eleves" element={<Students />} />}
             <Route path="/admin/utilisateurs" element={<UsersAdmin centre={centre} />} />

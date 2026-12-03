@@ -29,14 +29,17 @@ import hashlib
 import logging
 import math
 import random
+import re
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session
 
 from ..models import (
-    Assessment, Competency, Copy, DocumentPage, ExercisePreference, FileObject, GeneratedExercise,
-    Job, ResponseZone, SchoolClass, StudentLevel,
+    Assessment, Competency, Copy, CopyItem, DocumentPage, ExercisePreference, FileObject, GeneratedExercise,
+    Job, ResponseZone, SchoolClass, Student, StudentLevel,
 )
 from . import answer_mix, card_preview, distribution, exercise_gen, generation, pdfgen, scoring, sheet_engine, student_history
 from .runtime_settings import doc_templates
@@ -87,6 +90,13 @@ def variant_for_student(blueprint: dict, student_level: int, student_index: int)
     variants = blueprint.get("variants") or []
     if len(variants) <= 1:
         return 0
+    if blueprint.get("variant_kind") == "level" and all(v.get("levels") for v in variants):
+        # Assistant de sujets : 2 à 5 niveaux (ou 3 paliers), chacun sa bande 1-10.
+        for i, v in enumerate(variants):
+            lo, hi = v["levels"]
+            if lo <= student_level <= hi:
+                return i
+        return len(variants) // 2
     if blueprint.get("variant_kind") == "level":
         want = ("facile" if student_level <= GUIDES_PRINT_MAX_LEVEL
                 else "moyen" if student_level <= 7 else "difficile")
@@ -335,7 +345,7 @@ def assert_selection_fits(db: Session, exercise_ids: list[str], pages: int, guid
 def _engine_copy(db: Session, *, chosen: list[GeneratedExercise], catalog_refs: dict,
                  copy_id: str, rng: random.Random, pages: int, guide_mode: str,
                  measures: _CardMeasures, quota: student_history.GuideQuota | None,
-                 warnings: list[str], dyslexic: bool = False,
+                 warnings: list[str], dyslexic: bool = False, dedup_guides: bool = False,
                  ) -> tuple[list[dict], list[tuple[int, int]]]:
     """Cartes et placement de la feuille d'un élève. Les cartes sont posées d'après
     leur hauteur maximale : une carte sans guide laisse un peu de blanc, mais la
@@ -351,6 +361,7 @@ def _engine_copy(db: Session, *, chosen: list[GeneratedExercise], catalog_refs: 
         columns = pdfgen.pack_columns(heights, tiers)
     render_items, placement = [], []
     seq = 0
+    printed_guides: set[str] = set()
     for b, column in enumerate(columns):
         for i in column:
             row = chosen[i]
@@ -363,6 +374,13 @@ def _engine_copy(db: Session, *, chosen: list[GeneratedExercise], catalog_refs: 
                 printed = quota.decide(has_guide)
                 quota.take(has_guide, printed)
                 mode = pdfgen.GUIDES_INCLUDE if printed else pdfgen.GUIDES_NONE
+            if dedup_guides and mode == pdfgen.GUIDES_INCLUDE:
+                # Un même guide n'est imprimé qu'une fois par copie (décision 49) : une
+                # carte dont tous les guides sont déjà sur la feuille sort sans guide.
+                keys = guide_keys(row)
+                if keys and keys <= printed_guides:
+                    mode = pdfgen.GUIDES_NONE
+                printed_guides |= keys
             seq += 1
             render = generation.build_render_item(
                 db, row=row, copy_id=copy_id, catalog_id=catalog_refs[row.competency_id].id,
@@ -374,6 +392,22 @@ def _engine_copy(db: Session, *, chosen: list[GeneratedExercise], catalog_refs: 
             render_items.append(render)
             placement.append((b // 2, b % 2))
     return render_items, placement
+
+
+def guide_keys(row: GeneratedExercise) -> set[str]:
+    """Clés des guides d'une carte : texte normalisé, sans les valeurs, pour qu'une
+    jumelle ou une carte voisine qui répète la même aide soit reconnue."""
+    from . import statement as statement_mod
+    texts = statement_mod.guide_texts(row.statement or "")
+    for part in (row.expected_json or {}).get("parts") or (row.grading_json or {}).get("parts") or []:
+        texts += statement_mod.guide_texts(part.get("statement") or "")
+    out = set()
+    for text in texts:
+        key = re.sub(r"[\d$\\{}]+", " ", text.lower())
+        key = re.sub(r"\s+", " ", key).strip()
+        if len(key) >= 12:
+            out.add(key)
+    return out
 
 
 def _ordered_slots(variant: dict, max_pages: int = 6) -> list[dict]:
@@ -395,25 +429,35 @@ def _ordered_slots(variant: dict, max_pages: int = 6) -> list[dict]:
     return slots
 
 
-def generate_manual_job(db: Session, assessment: Assessment, job: Job | None = None,
-                        font_size: int = 9) -> dict:
-    """Génère les copies d'un sujet composé à la main. Même contrat de sortie
-    que services.generation.generate_assessment_job (rapport + fichiers)."""
+# réserve de pages signées : une colonne trop pleine fait glisser une carte
+# dans la suivante (jamais coupée), donc le plan peut déborder de la cible.
+PAGE_RESERVE = 4
+
+
+@dataclass
+class _Plan:
+    """Ce qui est commun à toutes les copies d'un sujet manuel."""
+    blueprint: dict
+    variants: list
+    rows: dict
+    catalog_refs: dict
+    tpl: dict
+    measures: "_CardMeasures"
+    guide_mode: str
+    guides_by_level: bool
+    guide_reach: int
+    engine: bool
+    base_seed: int
+    max_pages: int
+    school_class: SchoolClass
+
+
+def _prepare(db: Session, assessment: Assessment) -> _Plan:
     blueprint = assessment.blueprint_json or {}
     variants = blueprint.get("variants") or []
     if not variants or not any(v.get("items") for v in variants):
         raise ValueError("Aucun exercice placé : composez au moins une page.")
     guide_mode = normalize_guide_mode(blueprint.get("guides"))
-    guides_by_level = blueprint.get("guides") == GUIDES_BY_LEVEL
-    guide_reach = blueprint.get("guides_reach_pct", student_history.DEFAULT_GUIDE_REACH)
-    engine = blueprint.get("composition") == COMPOSITION_ENGINE
-
-    school_class = db.get(SchoolClass, assessment.class_id)
-    from .education import assessment_students
-    students = assessment_students(db, assessment)
-    if not students:
-        raise ValueError("Aucun élève actif dans cette classe.")
-
     # une seule lecture de la banque pour tout le sujet
     wanted = {s["exercise_id"] for v in variants for s in _ordered_slots(v)}
     rows = {r.id: r for r in db.query(GeneratedExercise)
@@ -425,135 +469,167 @@ def generate_manual_job(db: Session, assessment: Assessment, job: Job | None = N
     comps = {c.id: c for c in db.query(Competency).filter(
         Competency.id.in_({r.competency_id for r in rows.values()})).all()}
     generation.assert_competencies_in_framework(assessment, comps.values())
-    catalog_refs = {cid: exercise_gen.ensure_catalog_ref(db, comp)
-                    for cid, comp in comps.items()}
+    tpl = doc_templates(db)
+    # cf. services.generation : les 8 hex du hash dépassent l'INTEGER Postgres
+    # signé une fois sur deux, d'où le modulo.
+    seed_source = str(blueprint.get("duplicate_source_id") or assessment.id)
+    return _Plan(
+        blueprint=blueprint, variants=variants, rows=rows,
+        catalog_refs={cid: exercise_gen.ensure_catalog_ref(db, comp) for cid, comp in comps.items()},
+        tpl=tpl, measures=_CardMeasures(tpl, guide_mode, db), guide_mode=guide_mode,
+        guides_by_level=blueprint.get("guides") == GUIDES_BY_LEVEL,
+        guide_reach=blueprint.get("guides_reach_pct", student_history.DEFAULT_GUIDE_REACH),
+        engine=blueprint.get("composition") == COMPOSITION_ENGINE,
+        base_seed=int(hashlib.sha256(seed_source.encode()).hexdigest()[:8], 16) % 2_000_000_000,
+        max_pages=max(1, min(6, assessment.pages_target or 1)),
+        school_class=db.get(SchoolClass, assessment.class_id))
+
+
+def _render_copy(db: Session, plan: _Plan, c, assessment: Assessment, *, student: Student,
+                 s_idx: int, v_idx: int, level: int, twin_cache: dict, font_size: int,
+                 warnings: list[str], mix_student_id: str | None = None) -> tuple[dict, int]:
+    """Crée et dessine la copie d'un élève ; retourne son entrée de manifeste et
+    son nombre d'exercices non QCM. `s_idx` choisit les jumelles (anti-triche) ;
+    `mix_student_id` (par défaut l'élève) fixe l'ordre propre à la copie : une
+    copie tardive reprend ceux d'un camarade pour recevoir la même feuille."""
+    variant = plan.variants[v_idx]
+    max_pages = plan.max_pages
+    # seed = variante : même cartes pour tous. En composition « engine »,
+    # l'ordre propre à la copie vient de `mix_rng`, stable d'une génération à
+    # l'autre ; sinon, deux élèves de la même variante ont la même copie.
+    seed = plan.base_seed + v_idx
+    copy = Copy(assessment_id=assessment.id, student_id=student.id, seed=seed,
+                variant_key=str(variant.get("key") or v_idx))
+    db.add(copy)
+    db.flush()
+
+    non_qcm = 0
+    render_items, placement = [], []
+    if plan.engine:
+        quota = (student_history.GuideQuota(student_history.guide_ratio(level, plan.guide_reach))
+                 if plan.guides_by_level else None)
+        render_items, placement = _engine_copy(
+            # anti-triche : la jumelle de chaque carte dépend de la place de l'élève
+            db, chosen=[distribution.twin_for(db, plan.rows[s["exercise_id"]], s_idx, twin_cache)
+                        for s in _ordered_slots(variant, max_pages)],
+            catalog_refs=plan.catalog_refs, copy_id=copy.id,
+            rng=random.Random(f"{plan.base_seed}:{mix_student_id or student.id}:{variant.get('key')}"),
+            pages=max_pages, guide_mode=plan.guide_mode, measures=plan.measures, quota=quota,
+            warnings=warnings, dyslexic=bool(student.dyslexic),
+            # sujets de l'assistant de création de sujets seulement : l'ancien assistant ne change pas
+            dedup_guides=bool(plan.blueprint.get("sujet_id")))
+        non_qcm += sum(1 for r in render_items if not r["response_type"].startswith("qcm"))
+    else:
+        for seq, slot in enumerate(_ordered_slots(variant, max_pages), start=1):
+            row = distribution.twin_for(db, plan.rows[slot["exercise_id"]], s_idx, twin_cache)
+            render = generation.build_render_item(
+                db, row=row, copy_id=copy.id,
+                catalog_id=plan.catalog_refs[row.competency_id].id, seq=seq,
+                guides=plan.guide_mode)
+            if render is None:
+                warnings.append(f"Exercice {row.id[:8]} ignoré (contenu incomplet)")
+                continue
+            render_items.append(render)
+            placement.append((slot["page"], slot["col"]))
+            if not row.response_type.startswith("qcm"):
+                non_qcm += 1
+
+    pages_meta, page_rows = [], []
+    for p in range(max_pages + PAGE_RESERVE):
+        page = DocumentPage(copy_id=copy.id, page_no=p + 1,
+                            side="recto" if p % 2 == 0 else "verso")
+        db.add(page)
+        db.flush()
+        page.qr_payload = sign_page(page.id)
+        page.hmac_version = "3"
+        pages_meta.append({"page_id": page.id, "payload": page.qr_payload})
+        page_rows.append(page)
+
+    zones = pdfgen.render_copy(
+        c, student_name=student.name,
+        class_name=plan.school_class.name, title=assessment.title,
+        assessment_type=assessment.type, items=render_items,
+        pages_meta=pages_meta, font_size=font_size, tpl=plan.tpl,
+        placement=placement, min_pages=max_pages,
+        dyslexic=student.dyslexic,
+        header_info=generation.header_info(db, assessment, plan.school_class))
+
+    used_pages = max(max_pages, max((z["page_index"] for z in zones), default=0) + 1)
+    if used_pages > max_pages + PAGE_RESERVE:
+        raise ValueError(
+            f"Copie {student.llm_pseudonym} : {used_pages} pages nécessaires — "
+            f"une colonne du plan est trop chargée, allégez-la ou ajoutez une page.")
+    if used_pages > max_pages:
+        warnings.append(
+            f"Débordement : {used_pages} pages au lieu de {max_pages} — une "
+            f"colonne de la variante « {variant.get('label') or variant.get('key')} » "
+            "contient plus de cartes qu'elle n'en peut tenir.")
+    copy.total_pages = used_pages
+    for extra in page_rows[used_pages:]:
+        db.delete(extra)
+
+    zone_rows = []
+    for z in zones:
+        zr = ResponseZone(page_id=z["page_id"], item_id=z["item_id"], type=z["type"],
+                          x_pt=z["x_pt"], y_pt=z["y_pt"], w_pt=z["w_pt"], h_pt=z["h_pt"],
+                          meta_json=z["meta"])
+        db.add(zr)
+        db.flush()
+        zone_rows.append((z, zr))
+
+    return {
+        "copy_id": copy.id, "student_pseudonym": student.llm_pseudonym,
+        "seed": seed, "variant": copy.variant_key,
+        "pages": [{"page_id": p["page_id"], "page_no": i + 1}
+                  for i, p in enumerate(pages_meta[:used_pages])],
+        "zones": [{"zone_id": zr.id, **{k: z[k] for k in
+                   ("item_id", "page_id", "type", "x_pt", "y_pt", "w_pt", "h_pt")},
+                   "meta": z["meta"]} for z, zr in zone_rows],
+    }, non_qcm
+
+
+def generate_manual_job(db: Session, assessment: Assessment, job: Job | None = None,
+                        font_size: int = 9) -> dict:
+    """Génère les copies d'un sujet composé à la main. Même contrat de sortie
+    que services.generation.generate_assessment_job (rapport + fichiers)."""
+    plan = _prepare(db, assessment)
+    blueprint, variants = plan.blueprint, plan.variants
+    from .education import assessment_students
+    students = assessment_students(db, assessment)
+    if not students:
+        raise ValueError("Aucun élève actif dans cette classe.")
 
     out_dir = generation.assessment_dir(assessment.id)
-    tpl = doc_templates(db)
     pdf_path = out_dir / "subject_batch.pdf"
     c = canvas.Canvas(str(pdf_path), pagesize=A4)
     manifest = {"assessment_id": assessment.id, "protocol": "MP1", "copies": []}
     warnings: list[str] = []
-
-    # cf. services.generation : les 8 hex du hash dépassent l'INTEGER Postgres
-    # signé une fois sur deux, d'où le modulo.
-    seed_source = str(blueprint.get("duplicate_source_id") or assessment.id)
-    base_seed = int(hashlib.sha256(seed_source.encode()).hexdigest()[:8], 16) % 2_000_000_000
-    max_pages = max(1, min(6, assessment.pages_target or 1))
+    max_pages, guide_mode = plan.max_pages, plan.guide_mode
     assessment.duplex = max_pages >= 2
-    measures = _CardMeasures(tpl, guide_mode, db)
-    # réserve de pages signées : une colonne trop pleine fait glisser une carte
-    # dans la suivante (jamais coupée), donc le plan peut déborder de la cible.
-    PAGE_RESERVE = 4
     total_non_qcm = 0
 
     logger.info("Sujet manuel %s — %s variante(s) « %s », guides : %s, %s élève(s)",
                 assessment.id, len(variants),
                 blueprint.get("variant_kind", "none"), guide_mode, len(students))
 
-    ranks = shuffled_ranks(len(students), base_seed)
+    ranks = shuffled_ranks(len(students), plan.base_seed)
     twin_cache: dict = {}
     for s_idx, student in enumerate(students):
         generation._set_progress(
             db, job, round(5 + 90 * s_idx / max(1, len(students))),
             f"Copie {s_idx + 1}/{len(students)}")
         level = _student_level(db, student.id, assessment.subject_id or "math")
-        fixed_key = (blueprint.get("duplicate_student_variants") or {}).get(student.id)
+        fixed_key = ((blueprint.get("duplicate_student_variants") or {}).get(student.id)
+                     or (blueprint.get("assignments") or {}).get(student.id))
         v_idx = next((i for i, v in enumerate(variants)
                       if fixed_key and str(v.get("key")) == str(fixed_key)),
                      variant_for_student(blueprint, level, ranks[s_idx]))
-        variant = variants[v_idx]
-        guides = guide_mode
-        # seed = variante : même cartes pour tous. En composition « engine »,
-        # l'ordre propre à la copie vient de `mix_rng`, stable d'une génération à
-        # l'autre ; sinon, deux élèves de la même variante ont la même copie.
-        seed = base_seed + v_idx
-
-        copy = Copy(assessment_id=assessment.id, student_id=student.id, seed=seed,
-                    variant_key=str(variant.get("key") or v_idx))
-        db.add(copy)
-        db.flush()
-
-        render_items, placement = [], []
-        if engine:
-            quota = (student_history.GuideQuota(student_history.guide_ratio(level, guide_reach))
-                     if guides_by_level else None)
-            render_items, placement = _engine_copy(
-                # anti-triche : la jumelle de chaque carte dépend de la place de l'élève
-                db, chosen=[distribution.twin_for(db, rows[s["exercise_id"]], s_idx, twin_cache)
-                            for s in _ordered_slots(variant, max_pages)],
-                catalog_refs=catalog_refs, copy_id=copy.id,
-                rng=random.Random(f"{base_seed}:{student.id}:{variant.get('key')}"),
-                pages=max_pages, guide_mode=guide_mode, measures=measures, quota=quota,
-                warnings=warnings, dyslexic=bool(student.dyslexic))
-            total_non_qcm += sum(1 for r in render_items if not r["response_type"].startswith("qcm"))
-        else:
-            for seq, slot in enumerate(_ordered_slots(variant, max_pages), start=1):
-                row = distribution.twin_for(db, rows[slot["exercise_id"]], s_idx, twin_cache)
-                render = generation.build_render_item(
-                    db, row=row, copy_id=copy.id,
-                    catalog_id=catalog_refs[row.competency_id].id, seq=seq,
-                    guides=guides)
-                if render is None:
-                    warnings.append(f"Exercice {row.id[:8]} ignoré (contenu incomplet)")
-                    continue
-                render_items.append(render)
-                placement.append((slot["page"], slot["col"]))
-                if not row.response_type.startswith("qcm"):
-                    total_non_qcm += 1
-
-        pages_meta, page_rows = [], []
-        for p in range(max_pages + PAGE_RESERVE):
-            page = DocumentPage(copy_id=copy.id, page_no=p + 1,
-                                side="recto" if p % 2 == 0 else "verso")
-            db.add(page)
-            db.flush()
-            page.qr_payload = sign_page(page.id)
-            page.hmac_version = "3"
-            pages_meta.append({"page_id": page.id, "payload": page.qr_payload})
-            page_rows.append(page)
-
-        zones = pdfgen.render_copy(
-            c, student_name=student.name,
-            class_name=school_class.name, title=assessment.title,
-            assessment_type=assessment.type, items=render_items,
-            pages_meta=pages_meta, font_size=font_size, tpl=tpl,
-            placement=placement, min_pages=max_pages,
-            dyslexic=student.dyslexic,
-            header_info=generation.header_info(db, assessment, school_class))
-
-        used_pages = max(max_pages, max((z["page_index"] for z in zones), default=0) + 1)
-        if used_pages > max_pages + PAGE_RESERVE:
-            raise ValueError(
-                f"Copie {student.llm_pseudonym} : {used_pages} pages nécessaires — "
-                f"une colonne du plan est trop chargée, allégez-la ou ajoutez une page.")
-        if used_pages > max_pages:
-            warnings.append(
-                f"Débordement : {used_pages} pages au lieu de {max_pages} — une "
-                f"colonne de la variante « {variant.get('label') or variant.get('key')} » "
-                "contient plus de cartes qu'elle n'en peut tenir.")
-        copy.total_pages = used_pages
-        for extra in page_rows[used_pages:]:
-            db.delete(extra)
-
-        zone_rows = []
-        for z in zones:
-            zr = ResponseZone(page_id=z["page_id"], item_id=z["item_id"], type=z["type"],
-                              x_pt=z["x_pt"], y_pt=z["y_pt"], w_pt=z["w_pt"], h_pt=z["h_pt"],
-                              meta_json=z["meta"])
-            db.add(zr)
-            db.flush()
-            zone_rows.append((z, zr))
-
-        manifest["copies"].append({
-            "copy_id": copy.id, "student_pseudonym": student.llm_pseudonym,
-            "seed": seed, "variant": copy.variant_key,
-            "pages": [{"page_id": p["page_id"], "page_no": i + 1}
-                      for i, p in enumerate(pages_meta[:used_pages])],
-            "zones": [{"zone_id": zr.id, **{k: z[k] for k in
-                       ("item_id", "page_id", "type", "x_pt", "y_pt", "w_pt", "h_pt")},
-                       "meta": z["meta"]} for z, zr in zone_rows],
-        })
+        entry, non_qcm = _render_copy(
+            db, plan, c, assessment, student=student,
+            s_idx=s_idx if blueprint.get("anticheat", True) else 0, v_idx=v_idx, level=level,
+            twin_cache=twin_cache, font_size=font_size, warnings=warnings)
+        total_non_qcm += non_qcm
+        manifest["copies"].append(entry)
 
     generation._set_progress(db, job, 96, "Assemblage du PDF…")
     c.save()
@@ -570,3 +646,169 @@ def generate_manual_job(db: Session, assessment: Assessment, job: Job | None = N
                       size=pdf_path.stat().st_size))
     generation._set_progress(db, job, 100, "Terminé")
     return report
+
+
+# ----------------------------------------------- copie d'un élève arrivé en retard
+
+# Sujets qui acceptent encore une copie : générés, pas encore validés.
+LATE_COPY_STATUSES = ("ready", "printed", "scanning")
+
+
+def late_copy_subjects(db: Session, student: Student) -> list[Assessment]:
+    """Sujets manuels déjà générés de sa classe où cet élève n'a pas de feuille."""
+    if not student.active or not student.class_id:
+        return []
+    from ..models import GroupStudent
+    groups = {g for (g,) in db.query(GroupStudent.group_id).filter_by(student_id=student.id)}
+    have = {a for (a,) in db.query(Copy.assessment_id).filter_by(student_id=student.id)}
+    out = []
+    for a in (db.query(Assessment).filter(Assessment.class_id == student.class_id,
+                                          Assessment.status.in_(LATE_COPY_STATUSES))
+              .order_by(Assessment.created_at).all()):
+        if a.id in have or (a.blueprint_json or {}).get("mode") != "manual":
+            continue
+        if a.group_id and a.group_id not in groups:
+            continue
+        if (generation.assessment_dir(a.id) / "copy_manifest.json").exists():
+            out.append(a)
+    return out
+
+
+def _model_twin_index(db: Session, plan: _Plan, variant: dict, model_ids: list[str],
+                      first_guess: int, tries: int) -> int | None:
+    """Place (`s_idx`) du camarade à la génération : celle dont les jumelles
+    redonnent exactement ses exercices. L'ordre du manifeste la donne d'ordinaire."""
+    cache: dict = {}
+    want = sorted(model_ids)
+    for s_idx in [first_guess] + [i for i in range(tries) if i != first_guess]:
+        got = sorted(distribution.twin_for(db, plan.rows[s["exercise_id"]], s_idx, cache).id
+                     for s in _ordered_slots(variant, plan.max_pages))
+        if got == want:
+            return s_idx
+    return None
+
+
+def add_late_copy(db: Session, assessment: Assessment, student: Student,
+                  rng: random.Random | None = None) -> dict:
+    """Ajoute la feuille d'un élève arrivé après la génération : il reçoit la même
+    feuille qu'un camarade tiré au sort (mêmes exercices, même ordre), à son nom
+    et avec ses propres codes de page. Elle est ajoutée en fin de lot et au
+    manifeste ; les feuilles déjà imprimées ne changent pas.
+
+    Un verrou par sujet sérialise les ajouts simultanés (deux onglets, deux
+    professeurs) : chacun relit le lot laissé par le précédent. La transaction est
+    validée ici, avant que le lot et le manifeste ne soient remplacés : un échec de
+    la base ne laisse aucune page sans copie."""
+    gen = generation.assessment_dir(assessment.id)
+    with _late_copy_lock(gen):
+        return _add_late_copy(db, assessment, student, rng)
+
+
+@contextmanager
+def _late_copy_lock(gen):
+    import fcntl
+    gen.mkdir(parents=True, exist_ok=True)
+    with open(gen / ".late-copy.lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _add_late_copy(db: Session, assessment: Assessment, student: Student,
+                   rng: random.Random | None) -> dict:
+    import json
+    import os
+
+    # l'état lu avant le verrou peut être celui d'avant un ajout concurrent
+    db.expire_all()
+
+    from pypdf import PdfReader, PdfWriter
+
+    if (assessment.blueprint_json or {}).get("mode") != "manual":
+        raise ValueError("Seuls les sujets composés dans l'assistant acceptent une copie ajoutée.")
+    if assessment.status not in LATE_COPY_STATUSES:
+        raise ValueError("Ce sujet n'accepte plus de copie (pas encore généré, ou déjà validé).")
+    if student.class_id != assessment.class_id or not student.active:
+        raise ValueError("Cet élève n'est pas dans la classe du sujet.")
+    if db.query(Copy.id).filter_by(assessment_id=assessment.id, student_id=student.id).first():
+        raise ValueError(f"{student.name} a déjà une copie dans ce sujet.")
+    gen = generation.assessment_dir(assessment.id)
+    batch, man_path = gen / "subject_batch.pdf", gen / "copy_manifest.json"
+    if not batch.exists() or not man_path.exists():
+        raise ValueError("Le lot de ce sujet est introuvable : régénérez-le.")
+    manifest = json.loads(man_path.read_text())
+    if sum(len(e["pages"]) for e in manifest["copies"]) != len(PdfReader(str(batch)).pages):
+        raise ValueError("Le lot imprimé ne correspond plus à son manifeste.")
+
+    plan = _prepare(db, assessment)
+    candidates = []
+    for index, entry in enumerate(manifest["copies"]):
+        copy = db.get(Copy, entry["copy_id"])
+        mate = db.get(Student, copy.student_id) if copy else None
+        if mate and copy.variant_key:
+            candidates.append((index, copy, mate))
+    if not candidates:
+        raise ValueError("Aucune copie de camarade à reprendre dans ce sujet.")
+    index, model, mate = (rng or random.SystemRandom()).choice(candidates)
+    v_idx = next((i for i, v in enumerate(plan.variants)
+                  if str(v.get("key") or i) == model.variant_key), None)
+    if v_idx is None:
+        raise ValueError("La variante de la copie reprise n'existe plus dans le plan.")
+    model_ids = [i.generated_exercise_id for i in db.query(CopyItem)
+                 .filter_by(copy_id=model.id).order_by(CopyItem.sequence)]
+    s_idx = _model_twin_index(db, plan, plan.variants[v_idx], model_ids, index,
+                              len(manifest["copies"]) + 10)
+    if s_idx is None:
+        raise ValueError(f"Impossible de retrouver la feuille de {mate.name} : "
+                         "les exercices du sujet ont changé depuis la génération.")
+    from .job_worker import _TYPE as GENERATION_JOB
+    job = (db.query(Job).filter_by(assessment_id=assessment.id, type=GENERATION_JOB)
+           .order_by(Job.created_at.desc()).first())
+    font_size = int((job.payload_json or {}).get("font_size", 10)) if job else 10
+
+    tmp = gen / f"late-{student.id}.pdf"
+    tag = f"{student.id}.tmp"
+    one_tmp = gen / "copies" / f".{tag}.pdf"
+    batch_tmp, man_tmp = gen / f"subject_batch.{tag}.pdf", gen / f"copy_manifest.{tag}.json"
+    c = canvas.Canvas(str(tmp), pagesize=A4)
+    warnings: list[str] = []
+    entry, _ = _render_copy(
+        db, plan, c, assessment, student=student, s_idx=s_idx, v_idx=v_idx,
+        level=_student_level(db, mate.id, assessment.subject_id or "math"),
+        twin_cache={}, font_size=font_size, warnings=warnings, mix_student_id=mate.id)
+    c.save()
+    try:
+        mine = [i.generated_exercise_id for i in db.query(CopyItem)
+                .filter_by(copy_id=entry["copy_id"]).order_by(CopyItem.sequence)]
+        if sorted(mine) != sorted(model_ids):
+            raise ValueError(f"La feuille obtenue diffère de celle de {mate.name} : copie non ajoutée.")
+        single = PdfReader(str(tmp))
+        pages = len(entry["pages"])
+        (gen / "copies").mkdir(exist_ok=True)
+        one = PdfWriter()
+        for i in range(pages):
+            one.add_page(single.pages[i])
+        with open(one_tmp, "wb") as f:
+            one.write(f)
+        whole = PdfWriter()
+        for p in PdfReader(str(batch)).pages:
+            whole.add_page(p)
+        for i in range(pages):
+            whole.add_page(single.pages[i])
+        with open(batch_tmp, "wb") as f:
+            whole.write(f)
+        manifest["copies"].append(entry)
+        pdfgen.write_manifest(str(man_tmp), manifest)
+        # la copie existe en base avant que ses pages n'entrent dans le lot
+        db.commit()
+        os.replace(one_tmp, gen / "copies" / f"{entry['copy_id']}.pdf")
+        os.replace(batch_tmp, batch)
+        os.replace(man_tmp, man_path)
+    finally:
+        for leftover in (tmp, one_tmp, batch_tmp, man_tmp):
+            leftover.unlink(missing_ok=True)
+    logger.info("Copie tardive %s ajoutée à %s (feuille de %s)", entry["copy_id"], assessment.id, mate.llm_pseudonym)
+    return {"copy_id": entry["copy_id"], "model": mate.name, "pages": len(entry["pages"]),
+            "warnings": list(dict.fromkeys(warnings))}

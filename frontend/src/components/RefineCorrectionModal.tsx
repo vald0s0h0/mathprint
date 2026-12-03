@@ -19,7 +19,7 @@
 // professeur lit la copie courante.
 import {
   ActionIcon, Alert, Badge, Box, Button, Center, Checkbox, Divider, Group, Kbd, Loader,
-  Modal, NumberInput, ScrollArea, Select, Stack, Table, Text,
+  Modal, NumberInput, Radio, ScrollArea, Select, Stack, Table, Text,
   TextInput, Tooltip, UnstyledButton,
   type ComboboxItem, type OptionsFilter,
 } from '@mantine/core'
@@ -33,7 +33,7 @@ import {
   useCallback, useEffect, useMemo, useReducer, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { api, getToken } from '../api'
+import { api, getToken, openFile } from '../api'
 import MathText, { MathAnswer } from './MathText'
 import FeedbackEditor from './FeedbackEditor'
 import PrintButton from './PrintButton'
@@ -68,6 +68,10 @@ type CopyPage = {
 type CopyView = {
   copy_id: string; student: string; note: string | null; points: string | null
   pages: CopyPage[]
+  /** Appréciation rédigée (paragraphes ; « $$…$$ » = formule seule), ou null. */
+  appreciation?: string[] | null
+  /** Version de l'appréciation : l'aperçu imprimé est rechargé quand elle change. */
+  appreciation_key?: string | null
 }
 type RefineStatus = { stale: boolean; rebuilding: boolean; error: string | null; overlay_printed: boolean }
 type Overview = RefineStatus & {
@@ -93,8 +97,54 @@ type Detail = {
 type ApplyResult = RefineStatus & { copy: CopyView | null; uncertain: boolean; reason: string
   remaining_ocr?: number }
 
+// Paragraphe d'appréciation qui n'est qu'une formule : « $$…$$ ».
+
 // A4 portrait : toutes les pages scannées sont recalées sur ce format.
 const PAGE_RATIO = 210 / 297
+// panneau de droite : il prend la largeur que les pages (ajustées à la hauteur) laissent
+const SIDEBAR_MIN = 400
+const SIDEBAR_MAX = 760
+
+// L'appréciation de la copie telle qu'elle s'imprime (fiche en cartes ou lettre), en image.
+// Un clic l'ouvre en grand dans un onglet.
+function AppreciationPreview({ copyId, version, width }: { copyId: string; version: string; width: number }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const current = useRef<string | null>(null)
+  // largeur demandée par paliers de 100 px (écran Retina compris) : peu de rendus
+  const px = Math.min(2000, Math.ceil((width * (window.devicePixelRatio || 1)) / 100) * 100)
+  useEffect(() => {
+    let alive = true
+    const token = getToken()
+    setFailed(false)
+    fetch(`/api/scans/copies/${copyId}/appreciation.png?w=${px}&v=${version}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+      .then((b) => {
+        if (!alive) return
+        const next = URL.createObjectURL(b)
+        if (current.current) URL.revokeObjectURL(current.current)
+        current.current = next
+        setUrl(next)
+      })
+      .catch(() => { if (alive) setFailed(true) })
+    return () => { alive = false }
+  }, [copyId, version, px])
+  useEffect(() => () => { if (current.current) URL.revokeObjectURL(current.current) }, [])
+  return (
+    <Box style={{ width, aspectRatio: '210 / 297', background: '#fff', borderRadius: 6,
+      border: '1px solid var(--mp-border-subtle)', boxShadow: '0 1px 4px rgba(0,0,0,.08)',
+      overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {url ? (
+        <img src={url} alt="Aperçu de l'appréciation" title="Ouvrir en grand"
+          style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
+          onClick={() => { openFile(`/api/scans/copies/${copyId}/appreciation.png?w=1600&v=${version}`).catch(() => {}) }} />
+      ) : failed ? (
+        <Text size="xs" c="dimmed">Aperçu indisponible</Text>
+      ) : <Loader size="sm" />}
+    </Box>
+  )
+}
 const PAGE_GAP = 16
 
 const fmtPts = (v: number) => (Math.round(v * 1000) / 1000).toString().replace('.', ',')
@@ -804,6 +854,9 @@ export default function RefineCorrectionModal({
   const [printScope, setPrintScope] = useState<'page' | 'copy' | 'several'>('copy')
   const [printCopies, setPrintCopies] = useState<Set<string>>(new Set())
   const [subjectDuplex, setSubjectDuplex] = useState(false)
+  // mode overlay : réimprimer la copie d'UN élève (feuille sortie abîmée de l'imprimante)
+  const [copyPrintOpen, setCopyPrintOpen] = useState(false)
+  const [copyPrintMode, setCopyPrintMode] = useState<'scan' | 'overlay'>('scan')
   const [closing, setClosing] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [viewErrors, setViewErrors] = useState<Record<string, string>>({})
@@ -816,6 +869,7 @@ export default function RefineCorrectionModal({
   const loader = useRef<PreviewLoader | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const { ref: viewerRef, width: viewerW, height: viewerH } = useElementSize()
+  const { ref: bodyRef, width: bodyW, height: bodyH } = useElementSize()
 
   // (ré)ouverture : état neuf, cache d'aperçus neuf
   useEffect(() => {
@@ -1097,6 +1151,9 @@ export default function RefineCorrectionModal({
   const availH = Math.max(0, viewerH - 32)
   const pageH = Math.floor(Math.min(availH, (availW / n) / PAGE_RATIO) * zoom)
   const pageW = Math.floor(pageH * PAGE_RATIO)
+  // le panneau de droite prend ce que les pages, ajustées à la hauteur, laissent libre
+  const pagesFitW = n * Math.max(0, bodyH - 32) * PAGE_RATIO + (n - 1) * PAGE_GAP + 32
+  const sidebarW = Math.round(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, bodyW - pagesFitW)))
 
   const searchData = useMemo(() => copies.map((c) => ({
     value: c.copy_id, label: c.note ? `${c.student} — ${c.note}` : c.student,
@@ -1192,6 +1249,13 @@ export default function RefineCorrectionModal({
                   Imprimer
                 </Button>
               )}
+              {mode === 'overlay' && (
+                <Button size="sm" variant="light" leftSection={<Printer size={14} />}
+                  disabled={!entry || !overview?.assessment_id}
+                  onClick={() => setCopyPrintOpen(true)}>
+                  Imprimer
+                </Button>
+              )}
               <ActionIcon variant="subtle" color="gray" size="lg" onClick={requestClose}
                 aria-label="Fermer"><X size={18} /></ActionIcon>
             </Group>
@@ -1227,7 +1291,7 @@ export default function RefineCorrectionModal({
           )}
         </Group>
 
-        <Box style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        <Box ref={bodyRef} style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {/* zone d'affichage des pages */}
           <Box ref={viewerRef} data-autofocus tabIndex={-1} style={{ flex: 1, minWidth: 0,
             position: 'relative', outline: 'none',
@@ -1282,7 +1346,7 @@ export default function RefineCorrectionModal({
           </Box>
 
           {/* panneau : la copie, ses exercices, l'éditeur de la réponse choisie */}
-          <Box style={{ width: 400, flexShrink: 0, borderLeft: '1px solid var(--mp-border-subtle)',
+          <Box style={{ width: sidebarW, flexShrink: 0, borderLeft: '1px solid var(--mp-border-subtle)',
             display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <Box px="md" pt="md" pb="sm" style={{ flexShrink: 0 }}>
               <Group justify="space-between" wrap="nowrap">
@@ -1338,6 +1402,14 @@ export default function RefineCorrectionModal({
                       </Group>
                     </UnstyledButton>
                   ))}
+                  {view?.appreciation && view.appreciation.length > 0 && entry && (
+                    <Box mt="md" data-testid="refine-appreciation">
+                      <Text size="sm" fw={600} mb={6}>Appréciation</Text>
+                      <AppreciationPreview copyId={entry.copy_id}
+                        version={view.appreciation_key ?? String(view.appreciation.length)}
+                        width={sidebarW - 44} />
+                    </Box>
+                  )}
                 </Stack>
               )}
             </ScrollArea>
@@ -1387,6 +1459,32 @@ export default function RefineCorrectionModal({
                 <PrintButton assessmentId={assessmentId} file="subject_batch.pdf"
                   label="Choisir l’imprimante" size="sm" assessmentDuplex={subjectDuplex}
                   pages={printPages} popoverZIndex={500} />
+              )}
+            </Group>
+          </Stack>
+        </Modal>
+      )}
+      {mode === 'overlay' && (
+        <Modal opened={copyPrintOpen} onClose={() => setCopyPrintOpen(false)} zIndex={400} centered
+          title={<Text fw={650}>Imprimer la copie de {entry?.student}</Text>} size="md">
+          <Stack gap="sm">
+            <Text size="sm" c="dimmed">
+              Pour refaire la feuille d’un seul élève, sans toucher au suivi d’impression de l’overlay.
+            </Text>
+            <Radio.Group value={copyPrintMode}
+              onChange={(v) => setCopyPrintMode(v as 'scan' | 'overlay')}>
+              <Stack gap="xs">
+                <Radio value="scan" label="Copie de l’élève et overlay (recommandé)"
+                  description="La copie scannée (recalée, fond blanchi, cadres saumon conservés) avec la correction par-dessus, sur une feuille blanche." />
+                <Radio value="overlay" label="Overlay uniquement"
+                  description="Les marques de correction seules, à imprimer sur la feuille de l’élève." />
+              </Stack>
+            </Radio.Group>
+            <Group justify="flex-end">
+              {overview?.assessment_id && entry && (
+                <PrintButton assessmentId={overview.assessment_id} file="correction_overlay.pdf"
+                  label="Choisir l’imprimante" size="sm" copyId={entry.copy_id}
+                  copyMode={copyPrintMode} popoverZIndex={500} />
               )}
             </Group>
           </Stack>

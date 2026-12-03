@@ -424,3 +424,82 @@ def test_connector_sample_does_not_mark_printed(world):
     connectors.report_job(job.id, connectors.JobResultIn(status="submitted"), connector, db)
     db.refresh(batch)
     assert batch.overlay_printed is False and batch.overlay_print_json is None
+
+
+def _copy_id(world, assessment, name):
+    return (world.db.query(Copy).join(Student, Copy.student_id == Student.id)
+            .filter(Copy.assessment_id == assessment.id, Student.name == name).one().id)
+
+
+def test_single_copy_overlay_prints_only_that_copy_and_changes_nothing(world, monkeypatch):
+    assessment, batch = _seed(world, ["A", "B", "C"])
+    sent = _print(world, assessment, monkeypatch, copy_id=_copy_id(world, assessment, "B"))
+    assert sent["widths"] == [101]
+    world.db.refresh(batch)
+    assert batch.overlay_printed is False and batch.overlay_print_json is None
+
+
+def test_single_copy_overlay_keeps_all_sheets_of_the_copy(world, monkeypatch):
+    assessment, _ = _seed(world, ["A", "B", "C"], pages_per_copy=2)
+    sent = _print(world, assessment, monkeypatch, copy_id=_copy_id(world, assessment, "B"))
+    assert sent["widths"] == [102, 103]
+
+
+def test_single_copy_of_another_assessment_is_refused(world, monkeypatch):
+    assessment, _ = _seed(world, ["A"])
+    with pytest.raises(HTTPException) as error:
+        _print(world, assessment, monkeypatch, copy_id="inconnue")
+    assert error.value.status_code == 404
+
+
+def test_single_copy_only_concerns_the_overlay(world):
+    assessment, _ = _seed(world, ["A"])
+    with pytest.raises(HTTPException) as error:
+        print_file(PrintIn(assessment_id=assessment.id, file="subject_batch.pdf",
+                           printer="Salle", copy_id="x"), world.db, world.user)
+    assert error.value.status_code == 422
+
+
+def test_connector_single_copy_does_not_mark_printed(world):
+    assessment, batch = _seed(world, ["A", "B"])
+    db = world.db
+    connector = PrintConnector(user_id=world.user.id, installation_id="i", name="Poste",
+                               token_hash="h", platform="macos", last_seen_at=utcnow())
+    db.add(connector); db.flush()
+    db.add(Printer(name="connecteur:salle", protocol="connector", active=True,
+                   capabilities_json={"connector_id": connector.id, "native_name": "Salle"}))
+    db.commit()
+    result = print_file(PrintIn(assessment_id=assessment.id, file=OVERLAY, printer="connecteur:salle",
+                                copy_id=_copy_id(world, assessment, "B")), db, world.user)
+    job = db.get(ConnectorPrintJob, result["job_id"])
+    assert "overlay de B" in job.title and job.file_name == "overlay_copy.pdf"
+    job.status = "claimed"
+    db.commit()
+    connectors.report_job(job.id, connectors.JobResultIn(status="submitted"), connector, db)
+    db.refresh(batch)
+    assert batch.overlay_printed is False and batch.overlay_print_json is None
+
+
+def test_scan_copy_without_the_original_scan_is_refused(world, monkeypatch):
+    assessment, _ = _seed(world, ["A", "B"])
+    with pytest.raises(HTTPException) as error:
+        _print(world, assessment, monkeypatch, copy_id=_copy_id(world, assessment, "B"),
+               copy_mode="scan")
+    assert error.value.status_code == 404
+
+
+def test_class_bilan_follows_the_full_pile_but_never_a_single_copy(world, monkeypatch):
+    assessment, _ = _seed(world, ["A", "B", "C"])
+    bilan = world.root / "bilan.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=300, height=200)
+    with bilan.open("wb") as stream:
+        writer.write(stream)
+    real = printing.handwritten.files_of
+    monkeypatch.setattr(printing.handwritten, "files_of",
+                        lambda assessment_id: {**real(assessment_id), "bilan": bilan})
+    assert _print(world, assessment, monkeypatch)["widths"] == [100, 101, 102, 300]
+    for mode in ("overlay",):
+        sent = _print(world, assessment, monkeypatch, copy_id=_copy_id(world, assessment, "B"),
+                      copy_mode=mode)
+        assert sent["widths"] == [101]

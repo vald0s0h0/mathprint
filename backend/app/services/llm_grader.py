@@ -65,8 +65,13 @@ _NO_LLM_COMPARATORS = ("qcm", "grid", "matching", "manual", "composite")
 # corriger par un LLM (copie blanche, scan trop faible pour être lu).
 _NO_LLM_REASONS = ("blank", "ocr_low_confidence", "table_unreadable")
 
-# Le comparateur n'a pas su analyser l'écriture : ce n'est pas encore une faute.
-_UNDECIDED_REASONS = ("parse_failed", "parse_error", "form_unreadable")
+# Le comparateur n'a pas su analyser l'écriture, ou un mot diffère de l'attendu
+# (accent, notation) : ce n'est pas encore une faute, le correcteur tranche avant
+# le professeur (décision du 2026-11-19 : seul un verdict peu sûr du correcteur
+# arrive à « Corriger les copies »).
+UNDECIDED_REASONS = ("parse_failed", "parse_error", "form_unreadable", "text_mismatch",
+                     "unresolved")
+_UNDECIDED_REASONS = UNDECIDED_REASONS
 
 # un mot isolé (« isocèle », « oui ») : réponse courte au même titre qu'un nombre
 _WORD_RE = re.compile(r"[^\W\d_]{1,24}\Z", re.UNICODE)
@@ -314,8 +319,8 @@ def plan(item, verdict: dict, *, ocr_text: str = "",
     shape = answer_shape(ocr_text)
     # Route LLM, ou écriture que le comparateur n'a pas su analyser : le correcteur
     # passe avant le professeur.
-    undecided = (grading.get("route") == forge_contract.ROUTE_OCR_LLM
-                 and verdict.get("reason_code") in _UNDECIDED_REASONS)
+    # « llm_pending » : réponse déjà mise en file (reconstruction par pending_tasks).
+    undecided = verdict.get("reason_code") in (*_UNDECIDED_REASONS, "llm_pending")
     if shape in (BLANK, ILLEGIBLE) or (shape != LONG and not forced and not undecided):
         return None
     task.fields.append(Field(label="", expected=_expected_for_grader(_expected_text(expected), grading),
@@ -919,6 +924,7 @@ def _apply(db: Session, task: Task) -> bool:
     unavailable = False
     low_confidence = False
     graded = 0
+    illegible = 0
     notes = []
     accepted_confidences = []
     for f in task.fields:
@@ -936,7 +942,10 @@ def _apply(db: Session, task: Task) -> bool:
             unavailable = unavailable or not f.result
             credit, points = 0.0, 0.0
         elif verdict == "illisible":
-            needs_review = True
+            # illisible pour le correcteur aussi : zéro automatique, comme une
+            # réponse vide (décision du 2026-11-19), sans revue professeur.
+            graded += 1
+            illegible += 1
             credit, points = 0.0, 0.0
         else:
             points = field_points(result.get("points"), verdict, f.bareme)
@@ -972,12 +981,14 @@ def _apply(db: Session, task: Task) -> bool:
 
     decision.score = max(0.0, min(task.max_score, score))
     decision.source = "deepseek" if graded else "deterministic"
-    decision.confidence = (min(accepted_confidences) if graded and not needs_review else 0.5)
+    decision.confidence = ((min(accepted_confidences) if accepted_confidences else 1.0)
+                           if graded and not needs_review else 0.5)
     decision.tier = "D" if needs_review else "C"
     decision.reason_code = ("llm_queued" if unavailable and task.queued
                            else "llm_unavailable" if unavailable
                            else "llm_low_confidence" if low_confidence
                            else "llm_unreadable" if needs_review
+                           else "illegible" if illegible == len(task.fields) and not task.base_score
                            else "llm_full" if decision.score >= task.max_score
                            else "llm_partial" if decision.score > 0 else "llm_wrong")
     decision.status = "review_pending" if needs_review else "auto"

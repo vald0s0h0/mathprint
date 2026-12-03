@@ -5,6 +5,8 @@ Vocabulaire (à respecter partout, UI comprise) :
 - CLASSE : un groupe d'élèves d'un même cycle (ex. « 5eA ») ;
 - NIVEAU : le niveau pédagogique 1-10 d'un élève, privé professeur (RM-007).
 """
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import and_, select
@@ -19,6 +21,7 @@ from ..models import (
     TeacherProfile, TeacherSchool, ClassTeaching, Subject, CurriculumPath, Assessment,
     Competency, CompetencyFramework,
 )
+from ..services import roster as roster_service
 from ..services.forgetting import recall_probability
 from ..services.security import new_pseudonym
 
@@ -65,6 +68,16 @@ class StudentOrderIn(BaseModel):
 class BatchStudentsIn(BaseModel):
     # texte collé : une ligne = le nom complet, sans tentative de découpage
     text: str
+    # arrivée en cours d'année ; absent = présent depuis la rentrée
+    arrived_at: date | None = None
+
+
+class LateCopyIn(BaseModel):
+    assessment_id: str
+
+
+class DepartureIn(BaseModel):
+    left_at: date | None = None      # absent = aujourd'hui
 
 
 def _parse_students(text: str) -> list[str]:
@@ -246,18 +259,25 @@ def add_student(class_id: str, body: StudentIn, db: Session = Depends(get_db)):
 
 @router.post("/classes/{class_id}/students/batch")
 def add_students_batch(class_id: str, body: BatchStudentsIn, db: Session = Depends(get_db)):
-    if not db.get(SchoolClass, class_id):
+    school_class = db.get(SchoolClass, class_id)
+    if not school_class:
         raise HTTPException(404, "Classe inconnue")
-    last_position = (db.query(Student.order_index).filter_by(class_id=class_id)
-                     .order_by(Student.order_index.desc()).first())
-    start = last_position[0] + 1 if last_position else 0
-    created = 0
-    for offset, student_name in enumerate(_parse_students(body.text)):
-        db.add(Student(class_id=class_id, name=student_name,
-                       order_index=start + offset, llm_pseudonym=new_pseudonym()))
-        created += 1
+    try:
+        created = roster_service.add_arrivals(
+            db, school_class, roster_service.parse_names(body.text), body.arrived_at)
+    except roster_service.RosterError as error:
+        raise HTTPException(422, str(error))
     db.commit()
-    return {"created": created}
+    return {"created": len(created)}
+
+
+@router.get("/classes/{class_id}/roster")
+def class_roster(class_id: str, db: Session = Depends(get_db)):
+    """Gestion des élèves : présents et partis, avec les dates d'arrivée et de départ."""
+    school_class = db.get(SchoolClass, class_id)
+    if not school_class:
+        raise HTTPException(404, "Classe inconnue")
+    return roster_service.roster(db, school_class)
 
 
 @router.patch("/students/{student_id}")
@@ -289,11 +309,64 @@ def reorder_students(class_id: str, body: StudentOrderIn,
     return {"ok": True}
 
 
-@router.delete("/students/{student_id}")
-def deactivate_student(student_id: str, db: Session = Depends(get_db)):
-    s = db.get(Student, student_id)
-    if not s:
-        raise HTTPException(404)
-    s.active = False
+def _student_or_404(db: Session, student_id: str) -> Student:
+    student = db.get(Student, student_id)
+    if not student:
+        raise HTTPException(404, "Élève inconnu")
+    return student
+
+
+@router.post("/students/{student_id}/departure")
+def record_departure(student_id: str, body: DepartureIn, db: Session = Depends(get_db)):
+    """Départ daté : l'élève quitte la liste et les prochains sujets ; ses copies,
+    ses notes et son suivi sont conservés."""
+    student = _student_or_404(db, student_id)
+    try:
+        day = roster_service.record_departure(db, student, body.left_at)
+    except roster_service.RosterError as error:
+        raise HTTPException(422, str(error))
+    pending = roster_service.pending_copies(db, student)
+    db.commit()
+    return {"ok": True, "left_at": day.date().isoformat(),
+            "pending_assessments": [a.title for a in pending]}
+
+
+@router.delete("/students/{student_id}/departure")
+def cancel_departure(student_id: str, db: Session = Depends(get_db)):
+    student = _student_or_404(db, student_id)
+    try:
+        roster_service.cancel_departure(db, student)
+    except roster_service.RosterError as error:
+        raise HTTPException(409, str(error))
     db.commit()
     return {"ok": True}
+
+
+@router.delete("/students/{student_id}")
+def remove_student_entry(student_id: str, db: Session = Depends(get_db)):
+    """Retire un élève saisi par erreur (aucune copie, aucun suivi). Sinon : départ."""
+    student = _student_or_404(db, student_id)
+    try:
+        roster_service.remove_entry(db, student)
+    except roster_service.RosterError as error:
+        raise HTTPException(409, str(error))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/students/{student_id}/late-copies")
+def add_late_copy(student_id: str, body: LateCopyIn, db: Session = Depends(get_db)):
+    """Feuille d'un élève arrivé après la génération d'un sujet : la même que celle
+    d'un camarade tiré au sort, ajoutée en fin de lot (rien ne change pour les autres)."""
+    from ..services import manual_subject
+    student = _student_or_404(db, student_id)
+    assessment = db.get(Assessment, body.assessment_id)
+    if not assessment or assessment.class_id != student.class_id:
+        raise HTTPException(404, "Sujet inconnu")
+    try:
+        result = manual_subject.add_late_copy(db, assessment, student)
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(409, str(error))
+    db.commit()
+    return {**result, "assessment_id": assessment.id}

@@ -1770,6 +1770,12 @@ def check(db, run: Path) -> tuple[Report, dict]:
         report.warnings.append(f"Reste à écrire : {', '.join(missing)}")
     valid_exercises = {k: exercises[k] for k in contracts}
     lot_errors, lot_warnings = _lot_problems(valid_exercises, grid, contracts)
+    if payload.get("mode") == "sujet":
+        # Les quotas d'un lot de 20 cartes (composites, figures, équité du barème entre
+        # faciles et difficiles) ne valent pas pour quelques cartes d'un sujet : c'est
+        # le plan du sujet qui décide (docs/idees/forge-sujets-decisions.md, décision 6).
+        lot_warnings = lot_errors + lot_warnings
+        lot_errors = []
     report.errors += lot_errors
     report.warnings += lot_warnings
     conflicts = leak_conflicts(valid_exercises, contracts)

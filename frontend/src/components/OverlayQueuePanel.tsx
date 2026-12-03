@@ -21,6 +21,8 @@ export type OverlayQueue = {
   blocked: string | null; total: number; adf_reversed: boolean
   assessment_duplex: boolean; entries: OverlayQueueEntry[]; wave: number
   last_print: OverlayLastPrint | null
+  /** Appréciations manuscrites prêtes (AppreciationsModal) : au verso, en feuilles, bilan. */
+  appreciations?: { verso: boolean; sheets: boolean; bilan: boolean }
 }
 
 const SETTLED = ['submitted', 'uncertain']
@@ -115,6 +117,16 @@ export default function OverlayQueuePanel({ queue, start, onSelect, disabled, ve
   return (
     <Stack gap={8}>
       {queue.last_print && <LastPrintNotice last={queue.last_print} />}
+      {queue.appreciations && (queue.appreciations.sheets || queue.appreciations.bilan) && (
+        <Text size="xs" c="dimmed" data-testid="overlay-appreciations-note">
+          {queue.appreciations.verso
+            ? 'Les appréciations s’impriment au verso de chaque copie (recto-verso).'
+            : queue.appreciations.sheets
+              ? 'Appréciations : imprimez les feuilles séparées depuis le menu du lot (Appréciations…).'
+              : ''}
+          {queue.appreciations.bilan && ' Posez une feuille blanche sous la pile : le bilan de la classe sort en dernier.'}
+        </Text>
+      )}
 
       <Paper withBorder p="xs" bg={next ? 'var(--mantine-primary-color-light)' : undefined}>
         {next ? (
