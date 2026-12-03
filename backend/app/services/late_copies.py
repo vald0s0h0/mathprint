@@ -260,8 +260,15 @@ def release_page(db: Session, batch: ScanBatch, page_id: str, *,
     if competency_ids:
         replay_states(db, copy.student_id, competency_ids)
 
+    emptied: set[int] = set()
     for row in db.query(ScannedPage).filter_by(batch_id=batch.id, page_id=page_id, status="registered"):
         row.status = "superseded"
+        if row.wave:
+            emptied.add(row.wave)
+    # Un enchaînement tardif dont la seule feuille vient d'être remplacée n'a
+    # plus rien à corriger : il se referme (sinon ligne « 0 copie », 3e6 Trigo).
+    for wave in emptied:
+        close_wave_if_empty(db, batch, wave)
     copy.status = "read"
     copy.appreciation_json = None
     db.flush()

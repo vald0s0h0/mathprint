@@ -140,6 +140,13 @@ def append_pages(db: Session, batch: ScanBatch, assessment_id: str,
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{batch.id}.pdf"
 
+    if batch.source_file_id and not path.exists() and (
+            db.query(ScannedPage).filter_by(batch_id=batch.id).first()):
+        # Le PDF accumulé a disparu alors que le lot a déjà des pages : repartir
+        # d'un PDF neuf décalerait toutes les positions enregistrées (03/12 :
+        # 26 pages remplacées par 2). On refuse plutôt que de corrompre le lot.
+        raise RuntimeError("Le scan d'origine de cette correction est introuvable : "
+                           "effacez la correction puis redéposez toutes ses copies.")
     new_pdf = encode_pages_to_pdf(images)
     if batch.source_file_id and path.exists():
         writer = PdfWriter()

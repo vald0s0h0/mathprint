@@ -563,8 +563,10 @@ def _batch_view(db: Session, b: ScanBatch) -> dict:
     mac = ocr_cascade.local_progress(db, b)
     # Un lot refermé sans aucune feuille à corriger (ex. un doublon de scan) n'a rien à
     # montrer : pas de ligne « 0 copie ».
+    # Un enchaînement sans aucune feuille (toutes rejetées ou remplacées) n'a rien
+    # à montrer non plus, même si sa fermeture s'est perdue (3e6 Trigo, 03/12).
     late_jobs = [j for j in late_copies.jobs_view(db, b)
-                 if not (j["stage"] == "done" and j["sheets"] == 0)]
+                 if j["sheets"]]
     if late_jobs:
         # Les copies tardives ont leur propre job (pipeline, erreurs, files de
         # correction) : le lot principal garde l'état de sa première pile.

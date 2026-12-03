@@ -361,6 +361,20 @@ def effective_reading(db: Session, zone_id: str | None) -> OcrAttempt | None:
             .order_by(OcrAttempt.created_at.desc()).first())
 
 
+def effective_readings(db: Session, zone_ids: list[str]) -> dict[str, OcrAttempt]:
+    """`effective_reading` pour plusieurs zones, en une requête : zone -> lecture."""
+    out: dict[str, OcrAttempt] = {}
+    if not zone_ids:
+        return out
+    rows = (db.query(OcrAttempt)
+            .filter(OcrAttempt.zone_id.in_(zone_ids),
+                    OcrAttempt.provider.in_(_READING_PROVIDERS))
+            .order_by(OcrAttempt.created_at.desc()))
+    for attempt in rows:
+        out.setdefault(attempt.zone_id, attempt)
+    return out
+
+
 def pending_ocr_responses(db: Session, assessment_id: str) -> list[StudentResponse]:
     """Réponses dont la dernière lecture CV/OCR reste sous le seuil réglé."""
     return [resp for resp, _ in _pending_ocr(db, assessment_id)]
@@ -400,12 +414,22 @@ def _pending_ocr(db: Session, assessment_id: str) -> list[tuple[StudentResponse,
     if not copy_ids:
         return []
     items = db.query(CopyItem).filter(CopyItem.copy_id.in_(copy_ids)).all()
+    # Deux requêtes groupées au lieu de deux par question : ce compte est refait
+    # pour chaque lot à chaque rafraîchissement de Corrections (toutes les 4 s).
+    # Requête par question, une classe coûtait ~500 requêtes et le pool de
+    # connexions du NAS saturait (OCRiser bloqué sur « Chargement… », 03/12).
+    responses: dict[str, StudentResponse] = {}
+    item_ids = [item.id for item in items]
+    if item_ids:
+        for resp in db.query(StudentResponse).filter(StudentResponse.copy_item_id.in_(item_ids)):
+            responses.setdefault(resp.copy_item_id, resp)
+    readings = effective_readings(db, [r.zone_id for r in responses.values() if r.zone_id])
     out = []
     for item in items:
-        resp = db.query(StudentResponse).filter_by(copy_item_id=item.id).first()
+        resp = responses.get(item.id)
         if not resp:
             continue
-        reading = effective_reading(db, resp.zone_id)
+        reading = readings.get(resp.zone_id) if resp.zone_id else None
         try:
             confidence = float(reading.confidence) if reading else 0.0
         except (TypeError, ValueError):

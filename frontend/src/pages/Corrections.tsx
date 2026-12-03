@@ -425,15 +425,39 @@ export default function Corrections() {
       .catch(() => {})
   }, [])
 
+  // Un seul appel à la fois : quand le NAS répond en plus de 4 s, un setInterval
+  // empilait les requêtes jusqu'à saturer le pool de connexions de l'API (03/12).
+  const inFlight = useRef<Promise<void> | null>(null)
   const refresh = useCallback(() => {
+    if (inFlight.current) return inFlight.current
     // le .then ne se déclenche qu'en cas de succès : un poll qui échoue ne vide
     // jamais la liste déjà affichée (pas de « plus aucune donnée » transitoire).
-    api.get<Batch[]>('/api/scans/batches').then((r) => { setBatches(r); setLoaded(true) })
+    const p = api.get<Batch[]>('/api/scans/batches')
+      .then((r) => { setBatches(r); setLoaded(true) })
+      .catch(() => {})
+      .finally(() => { inFlight.current = null })
+    inFlight.current = p
+    return p
   }, [])
   useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 4000)
-    return () => clearInterval(t)
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // 4 s après la RÉPONSE précédente ; rien tant que l'onglet est masqué
+    // (un onglet oublié ouvert sur un poste du collège interrogeait le NAS toute la journée).
+    const loop = () => {
+      if (stopped) return
+      const next = () => { if (!stopped) timer = setTimeout(loop, 4000) }
+      if (document.hidden) next()
+      else refresh().finally(next)
+    }
+    loop()
+    const onVisible = () => { if (!document.hidden) refresh() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [refresh])
 
   async function uploadSandbox(files: File[]) {

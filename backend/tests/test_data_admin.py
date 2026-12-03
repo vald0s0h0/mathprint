@@ -21,7 +21,8 @@ from app.config import settings
 from app.db import Base
 from app.models import (
     Assessment, Competency, CompetencyFramework, Copy, CopyItem, CopyItemResult,
-    CopyResult, GradingDecision, ManualReview, SchoolClass, ScanBatch, Student,
+    CopyResult, FileObject, GradingDecision, ManualReview, OcrCrop, OcrDecision,
+    OcrEngineRead, OcrJob, ResponseZone, SchoolClass, ScanBatch, ScannedPage, Student,
 )
 from app.services import data_admin, generation, pipeline
 
@@ -279,3 +280,64 @@ def test_deleting_last_batch_removes_scan_page_images(tmp_path, monkeypatch):
     db.commit()
     assert not derived.exists()
     assert db.get(Assessment, a.id).status == "printed"
+
+
+def _batch_with_files(tmp_path):
+    db = _plain_db()
+    cls = SchoolClass(name="6e3", grade_level="6e"); db.add(cls); db.flush()
+    a = Assessment(class_id=cls.id, type="control", title="Les opérations", status="printed")
+    db.add(a); db.flush()
+    batch = ScanBatch(assessment_id=a.id); db.add(batch); db.flush()
+    source = tmp_path / "assessments" / a.id / "scans" / "original" / f"{batch.id}.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF")
+    fo = FileObject(owner_type="scan_batch", owner_id=batch.id, storage_path=str(source))
+    db.add(fo); db.flush()
+    batch.source_file_id = fo.id
+    derived = tmp_path / "assessments" / a.id / "scans" / "derived"
+    derived.mkdir(parents=True)
+    (derived / "page-p1.png").write_bytes(b"png")
+    db.add(ScannedPage(batch_id=batch.id, source_index=0, page_id="p1", status="registered"))
+    db.add(ResponseZone(id="z1", page_id="p1", item_id="i1", type="num_line",
+                        x_pt=0, y_pt=0, w_pt=1, h_pt=1))
+    db.commit()
+    return db, batch, source, derived
+
+
+def test_deleting_a_batch_read_by_the_ocr_cascade_removes_its_ocr_rows(tmp_path, monkeypatch):
+    """`ocr_crops` pointe vers le lot : oubliées, ces lignes faisaient échouer
+    l'effacement de toute correction passée par la lecture multicouche (500)."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db, batch, source, derived = _batch_with_files(tmp_path)
+    crop_png = tmp_path / "ocr" / "c1.png"
+    crop_png.parent.mkdir()
+    crop_png.write_bytes(b"png")
+    db.add(OcrCrop(id="c1", batch_id=batch.id, zone_id="z1", image_path="ocr/c1.png"))
+    db.add(OcrJob(crop_id="c1", engine="trocr"))
+    db.add(OcrEngineRead(crop_id="c1", engine="trocr"))
+    db.add(OcrDecision(crop_id="c1", zone_id="z1", batch_id=batch.id))
+    db.add(OcrDecision(crop_id=None, zone_id="z1", batch_id=batch.id))
+    db.commit()
+
+    data_admin.delete_scan_batch(db, batch)
+    db.commit()
+    for model in (OcrCrop, OcrJob, OcrEngineRead, OcrDecision):
+        assert db.query(model).count() == 0, model.__name__
+    assert not crop_png.exists()
+    assert not source.exists() and not derived.exists()
+
+
+def test_a_failed_batch_deletion_keeps_the_scan_files(tmp_path, monkeypatch):
+    """Les fichiers ne partent qu'une fois la base validée : le 03/12, quatre
+    effacements en erreur 500 avaient détruit le PDF et les images d'un lot resté
+    intact en base."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db, batch, source, derived = _batch_with_files(tmp_path)
+
+    data_admin.delete_scan_batch(db, batch)
+    db.rollback()
+    assert source.exists() and (derived / "page-p1.png").exists()
+
+    data_admin.delete_scan_batch(db, db.get(ScanBatch, batch.id))
+    db.commit()
+    assert not source.exists() and not derived.exists()

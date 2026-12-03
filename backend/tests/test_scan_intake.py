@@ -413,3 +413,16 @@ def test_native_qr_crop_survives_cubic_resampling_failure(tmp_path, monkeypatch)
     analysis = worker_cv.analyze_page(worker_cv.raster_pdf(str(source))[0])
     assert analysis.page_id == 'known-page'
     assert 'main_qr_missing_or_invalid' not in analysis.warnings
+
+
+def test_append_refuses_to_restart_a_batch_whose_pdf_vanished(mock_db, tmp_path, monkeypatch):
+    """Le PDF accumulé a disparu mais le lot a déjà des pages : repartir d'un PDF
+    neuf décalerait toutes les positions enregistrées (03/12, 26 pages -> 2)."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = mock_db
+    batch = ScanBatch(assessment_id="a1", source_file_id="fo1")
+    db.add(batch); db.flush()
+    db.add(ScannedPage(batch_id=batch.id, source_index=0, page_id="p1", status="registered"))
+    db.commit()
+    with pytest.raises(RuntimeError, match="introuvable"):
+        scan_intake.append_pages(db, batch, "a1", [b"png"])

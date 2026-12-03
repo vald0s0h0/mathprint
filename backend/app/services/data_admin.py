@@ -5,8 +5,10 @@ existantes (archivage de classe, désactivation d'élève), tout ici est
 irréversible : pas de corbeille, pas d'audit de restauration.
 """
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
+from sqlalchemy import event, or_
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -14,11 +16,76 @@ from ..models import (
     Annotation, Assessment, Competency, ConnectorPrintJob, Copy, CopyItem, CopyItemResult,
     CopyResult, CompetencyEvidence, CompetencyStateHistory, DocumentPage,
     FileObject, GeneratedExercise, GradingDecision, Job, ManualReview,
-    OcrAttempt, ResponseZone, SchoolClass, ScanBatch, ScannedPage, Student,
+    OcrAttempt, OcrCrop, OcrDecision, OcrEngineRead, OcrJob, ResponseZone, SchoolClass,
+    ScanBatch, ScannedPage, Student,
     OcrShadowReading, StudentCompetencyState, StudentLearningEvent, StudentLevel, StudentReport,
     StudentResponse,
 )
 from .print_connectors import _job_document_path
+
+_AFTER_COMMIT = "data_admin_files_after_commit"
+
+
+def _after_commit(db: Session, action: Callable[[], None]) -> None:
+    """Efface un fichier seulement une fois la suppression VALIDÉE en base.
+
+    Avant, fichiers et dossiers partaient d'abord ; si la base refusait ensuite
+    (clé étrangère oubliée), elle revenait en arrière mais pas le disque. Le
+    03/12, quatre « Effacer la correction » en erreur 500 ont ainsi détruit le
+    PDF et les images d'un lot (6e3 « Les opérations ») resté intact en base,
+    et le dépôt suivant a remplacé ses 26 pages par 2."""
+    pending = db.info.get(_AFTER_COMMIT)
+    if pending is None:
+        pending = db.info[_AFTER_COMMIT] = []
+
+        def run(session: Session) -> None:
+            for act in session.info.pop(_AFTER_COMMIT, []):
+                act()
+
+        def drop(session: Session) -> None:
+            session.info.pop(_AFTER_COMMIT, None)
+
+        event.listen(db, "after_commit", run, once=True)
+        event.listen(db, "after_rollback", drop, once=True)
+    pending.append(action)
+
+
+def _unlink_after_commit(db: Session, path: Path) -> None:
+    _after_commit(db, lambda: path.unlink(missing_ok=True))
+
+
+def _rmtree_after_commit(db: Session, path: Path) -> None:
+    _after_commit(db, lambda: shutil.rmtree(path, ignore_errors=True))
+
+
+def _delete_ocr_cascade(db: Session, *, batch_ids: list[str] | None = None,
+                        zone_ids: list[str] | None = None) -> None:
+    """Lecture OCR multicouche (découpes, tâches moteurs, lectures, décisions) d'un
+    lot ou de zones : `ocr_crops` référence le lot ET la zone, `ocr_decisions` la
+    zone. Oubliées, elles faisaient échouer toute suppression de correction ou
+    d'élève passée par la cascade (erreur 500 au moment de la validation)."""
+    conds = []
+    if batch_ids:
+        conds.append(OcrCrop.batch_id.in_(batch_ids))
+    if zone_ids:
+        conds.append(OcrCrop.zone_id.in_(zone_ids))
+    if not conds:
+        return
+    crops = db.query(OcrCrop.id, OcrCrop.image_path).filter(or_(*conds)).all()
+    crop_ids = [c.id for c in crops]
+    if crop_ids:
+        db.query(OcrEngineRead).filter(OcrEngineRead.crop_id.in_(crop_ids)).delete(synchronize_session=False)
+        db.query(OcrJob).filter(OcrJob.crop_id.in_(crop_ids)).delete(synchronize_session=False)
+        db.query(OcrDecision).filter(OcrDecision.crop_id.in_(crop_ids)).delete(synchronize_session=False)
+    if zone_ids:
+        db.query(OcrDecision).filter(OcrDecision.zone_id.in_(zone_ids)).delete(synchronize_session=False)
+    if batch_ids:
+        db.query(OcrDecision).filter(OcrDecision.batch_id.in_(batch_ids)).delete(synchronize_session=False)
+    if crop_ids:
+        db.query(OcrCrop).filter(OcrCrop.id.in_(crop_ids)).delete(synchronize_session=False)
+    for crop in crops:
+        if crop.image_path:   # relatif au volume de données (ocr_cascade)
+            _unlink_after_commit(db, settings.data_dir / crop.image_path)
 
 
 def _delete_file_objects(db: Session, owner_type: str, owner_ids: list[str]) -> int:
@@ -26,7 +93,7 @@ def _delete_file_objects(db: Session, owner_type: str, owner_ids: list[str]) -> 
             .filter(FileObject.owner_type == owner_type, FileObject.owner_id.in_(owner_ids))
             .all()) if owner_ids else []
     for fo in rows:
-        Path(fo.storage_path).unlink(missing_ok=True)
+        _unlink_after_commit(db, Path(fo.storage_path))
     n = len(rows)
     if owner_ids:
         db.query(FileObject).filter(
@@ -49,6 +116,7 @@ def _delete_copies(db: Session, copy_ids: list[str]) -> None:
     zone_ids = [z.id for z in db.query(ResponseZone.id).filter(ResponseZone.item_id.in_(item_ids)).all()]
     if zone_ids:
         db.query(OcrShadowReading).filter(OcrShadowReading.zone_id.in_(zone_ids)).delete(synchronize_session=False)
+        _delete_ocr_cascade(db, zone_ids=zone_ids)
     response_ids = [r.id for r in
                     db.query(StudentResponse.id).filter(StudentResponse.copy_item_id.in_(item_ids)).all()]
     decision_ids = [d.id for d in
@@ -76,8 +144,8 @@ def _delete_copies(db: Session, copy_ids: list[str]) -> None:
         Copy, Copy.assessment_id == Assessment.id).filter(Copy.id.in_(copy_ids)).all()}
     for aid in cache_dirs:
         for cid in copy_ids:
-            (settings.data_dir / "assessments" / aid / "generated" / "copies" / f"{cid}.pdf") \
-                .unlink(missing_ok=True)
+            _unlink_after_commit(
+                db, settings.data_dir / "assessments" / aid / "generated" / "copies" / f"{cid}.pdf")
 
     db.query(Copy).filter(Copy.id.in_(copy_ids)).delete(synchronize_session=False)
 
@@ -93,6 +161,7 @@ def delete_assessment(db: Session, assessment: Assessment) -> dict:
     # lots blocked/non identifiés : pas rattachés à une page, donc pas couverts
     # par _delete_copies (qui filtre par page_id) — nettoyage explicite ici.
     db.query(ScannedPage).filter(ScannedPage.batch_id.in_(batch_ids)).delete(synchronize_session=False)
+    _delete_ocr_cascade(db, batch_ids=batch_ids)
     _delete_file_objects(db, "scan_batch", batch_ids)
     db.query(ScanBatch).filter(ScanBatch.id.in_(batch_ids)).delete(synchronize_session=False)
     _delete_file_objects(db, "assessment", [assessment.id])
@@ -101,12 +170,12 @@ def delete_assessment(db: Session, assessment: Assessment) -> dict:
     for pj in db.query(ConnectorPrintJob).filter_by(assessment_id=assessment.id).all():
         path = _job_document_path(pj) if pj.document_relpath else None
         if path:
-            path.unlink(missing_ok=True)
+            _unlink_after_commit(db, path)
     db.query(ConnectorPrintJob).filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
 
     n_copies, n_batches = len(copy_ids), len(batch_ids)
     db.delete(assessment)
-    shutil.rmtree(settings.data_dir / "assessments" / assessment.id, ignore_errors=True)
+    _rmtree_after_commit(db, settings.data_dir / "assessments" / assessment.id)
     return {"copies": n_copies, "scan_batches": n_batches}
 
 
@@ -216,6 +285,7 @@ def delete_scan_batch(db: Session, batch: ScanBatch, purge_tracking: bool = Fals
     db.query(StudentResponse).filter(StudentResponse.id.in_(response_ids)).delete(synchronize_session=False)
     db.query(OcrAttempt).filter(OcrAttempt.zone_id.in_(zone_ids)).delete(synchronize_session=False)
     db.query(Annotation).filter(Annotation.zone_id.in_(zone_ids)).delete(synchronize_session=False)
+    _delete_ocr_cascade(db, batch_ids=[batch.id], zone_ids=zone_ids)
 
     affected_copy_ids: set[str] = set()
     for dp in (db.query(DocumentPage).filter(DocumentPage.id.in_(page_ids)).all() if page_ids else []):
@@ -241,11 +311,11 @@ def delete_scan_batch(db: Session, batch: ScanBatch, purge_tracking: bool = Fals
     if assessment:
         derived_dir = settings.data_dir / "assessments" / assessment.id / "scans" / "derived"
         for zid in zone_ids:
-            (derived_dir / f"{zid}.png").unlink(missing_ok=True)
+            _unlink_after_commit(db, derived_dir / f"{zid}.png")
         # fonds « copie + overlay » recadrés (une image par page scannée) —
         # sinon ils survivent à la correction supprimée
         for pid in page_ids:
-            (derived_dir / f"page-{pid}.png").unlink(missing_ok=True)
+            _unlink_after_commit(db, derived_dir / f"page-{pid}.png")
         remaining = (db.query(ScanBatch)
                      .filter(ScanBatch.assessment_id == assessment.id, ScanBatch.id != batch.id)
                      .count())
@@ -255,12 +325,11 @@ def delete_scan_batch(db: Session, batch: ScanBatch, purge_tracking: bool = Fals
             # sujet à « imprimé » pour qu'il réapparaisse « en attente de scan ».
             if assessment.status == "finalized":
                 assessment.status = "printed"
-            shutil.rmtree(settings.data_dir / "assessments" / assessment.id / "overlays",
-                          ignore_errors=True)
+            _rmtree_after_commit(db, settings.data_dir / "assessments" / assessment.id / "overlays")
             # images de pages par POSITION de scan (source-{i}.png, aperçu de la
             # page de sécurité) : ni zone ni page ne les nomme, elles
             # survivaient au lot supprimé — tout le dossier dérivé part avec lui
-            shutil.rmtree(derived_dir, ignore_errors=True)
+            _rmtree_after_commit(db, derived_dir)
             tracking = purge_correction_tracking(db, assessment) if purge_tracking else None
         else:
             tracking = None

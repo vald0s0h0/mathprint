@@ -100,13 +100,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   )
 
   useEffect(() => {
+    // 4 s après la réponse précédente (jamais deux appels en vol), en pause
+    // quand l'onglet est masqué : voir Corrections.tsx, saturation du NAS du 03/12.
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = () => { if (!stopped) timer = setTimeout(poll, 4000) }
     const poll = () => {
-      if (!getToken()) { setActiveJobs([]); return }
-      api.get<GenerationJob[]>('/api/assessments/jobs/active').then(setActiveJobs).catch(() => {})
+      if (stopped) return
+      if (!getToken()) { setActiveJobs([]); next(); return }
+      if (document.hidden) { next(); return }
+      api.get<GenerationJob[]>('/api/assessments/jobs/active').then(setActiveJobs)
+        .catch(() => {}).finally(next)
     }
     poll()
-    const t = setInterval(poll, 4000)
-    return () => clearInterval(t)
+    return () => { stopped = true; if (timer) clearTimeout(timer) }
   }, [])
 
   return (
