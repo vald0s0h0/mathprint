@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -720,11 +721,17 @@ def test_chapter_prepares_one_run_per_competency(db):
 
 
 def test_context_order_is_stable_and_free_of_dates(db):
-    first = forge.prepare(db, "fr", "3e", "Z1.1", model="m")[0]
-    second = forge.prepare(db, "fr", "3e", "Z1.1", model="m")[0]
-    first_order = forge.load_json(first / "payload.json")["context"]["read_order"]
-    assert first_order == forge.load_json(second / "payload.json")["context"]["read_order"]
-    assert first.name not in " ".join(first_order)
+    with patch.object(forge, "datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        first = forge.prepare(db, "fr", "3e", "Z1.1", model="m")[0]
+        clock.now.return_value = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        second = forge.prepare(db, "fr", "3e", "Z1.1", model="m")[0]
+    first_bundle, = forge.load_json(first / "payload.json")["context"]["read_order"]
+    second_bundle, = forge.load_json(second / "payload.json")["context"]["read_order"]
+    assert first_bundle != second_bundle
+    content = Path(first_bundle).read_text(encoding="utf-8")
+    assert content == Path(second_bundle).read_text(encoding="utf-8")
+    assert first.name not in content
 
 
 # ------------------------------------------------------------------- goldfish

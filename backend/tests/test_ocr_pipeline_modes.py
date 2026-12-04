@@ -299,14 +299,24 @@ def _cascade_reads(k, *, conflict_cell=False):
             "trocr": {c: "x" for c in (z1, c0, c1, l0, l1)}}
 
 
-def test_cascade_waits_for_the_mac_then_grades_from_the_fusion(world, mathpix):
+def test_cascade_waits_for_the_mac_then_grades_from_the_fusion(world, mathpix, monkeypatch):
+    from app.services import correction_job
+
     db = world.db
+    wakes = []
+
+    def wake(assessment_id):
+        assert correction_job._ready(db, assessment_id)
+        wakes.append(assessment_id)
+
+    monkeypatch.setattr(correction_job, "wake", wake)
     set_mode(db, "cascade")
     batch = world.make_batch()
     pipeline.process_batch(db, batch)
     db.expire_all()
     b = db.query(ScanBatch).one()
     assert b.status == "ocr_local_pending" and db.query(StudentResponse).count() == 0
+    assert not wakes
     assert mathpix.calls == []                                   # aucun appel Mathpix tant que le local n'a pas lu
     k = crops_by_key(db, world)
     assert {c.mode for c in k.values()} == {"cascade"} and all(c.status == "pending" for c in k.values())
@@ -318,6 +328,7 @@ def test_cascade_waits_for_the_mac_then_grades_from_the_fusion(world, mathpix):
 
     mathpix.by_sha = {c.image_sha256: ("1,79", .97) for c in k.values() if c.cell_index == 1}
     b = settle(world, _cascade_reads(k))
+    assert wakes == [b.assessment_id]
     assert b.status in ("graded", "review_pending", "finalized", "overlay_ready", "ocr_confirmed")
     dec = {key: db.query(OcrDecision).filter_by(crop_id=c.id).one() for key, c in k.items()}
     assert dec[(1, None, None)].decision == "local_consensus" and dec[(1, None, None)].reason == "local_consensus"

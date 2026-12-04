@@ -25,7 +25,7 @@ import PdfPreviewModal from '../components/PdfPreview'
 import { RefineCorrectionModal } from '../components/lazyModals'
 import { type LateJob, LateConflictButton, lateJobNames } from '../components/LateJobs'
 import PrintButton from '../components/PrintButton'
-import { MacStatusButton, macStateOf, type OcrLocal } from '../components/ScanLotRow'
+import { LlmStatusButton, MacStatusButton, llmIsBusy, macStateOf, type LlmJob, type OcrLocal } from '../components/ScanLotRow'
 import { useAppState } from '../state/AppState'
 import { masteryColor } from '../utils/mastery'
 import MathText from '../components/MathText'
@@ -59,6 +59,7 @@ type Batch = {
   created_at: string; page_count: number
   // lecture sur le Mac (cascade, ou ombre avant OCRiser) : machine à états, voir ScanLotRow
   ocr_local?: OcrLocal | null
+  llm_job?: LlmJob | null
   // Pendant une correction tardive, la première vague garde son état propre.
   first_wave_status?: string; late_jobs?: LateJob[]
 }
@@ -105,6 +106,7 @@ function stageOf(b: Batch): Stage {
   if (b.error) return 'error'
   if (b.status === 'finalized' || b.status === 'overlay_ready') return 'done'
   if (b.status === 'ocr_review_pending' || b.pending_ocr > 0) return 'ocr_review'
+  if (llmIsBusy(b.llm_job)) return 'processing'
   if (b.status === 'graded' || b.status === 'review_pending') {
     return b.pending_reviews > 0 ? 'review' : 'processing'
   }
@@ -640,6 +642,11 @@ export default function Dashboard() {
         out.push({ key: `err-${b.id}`, tone: 'red', weight: 0, icon: <AlertTriangle size={18} />,
           title: 'Correction bloquée', detail: b.error ? `${where} — ${b.error}` : where,
           action: go('/corrections', 'Débloquer', 'red') })
+      } else if (stage === 'processing' && llmIsBusy(b.llm_job)) {
+        out.push({ key: `llm-${b.id}`, tone: 'blue', weight: 7,
+          icon: <Loader2 size={18} className="mpd-spin" />,
+          title: 'Correction automatique des copies', detail: where,
+          action: <LlmStatusButton job={b.llm_job} /> })
       } else if (stage === 'review') {
         out.push({ key: `rev-${b.id}`, tone: 'orange', weight: 1, icon: <ScanLine size={18} />,
           title: `${plural(b.pending_reviews, 'réponse')} à corriger`, detail: where,

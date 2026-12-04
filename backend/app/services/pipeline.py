@@ -542,7 +542,10 @@ def grade_stored_responses(db: Session, batch: ScanBatch) -> int:
     # celui-ci conserve ensuite son regroupement par exercice à travers élèves.
     queue.extend(llm_grader.requeue_unavailable(db, assessment.id))
     _grade_with_llm(db, queue, batch)
-    return after_llm_grading(db, batch)
+    n_review = after_llm_grading(db, batch)
+    from . import correction_job
+    correction_job.wake(batch.assessment_id)
+    return n_review
 
 
 def after_llm_grading(db: Session, batch: ScanBatch) -> int:
@@ -1018,10 +1021,6 @@ def _grade_with_llm(db: Session, queue: list, batch: ScanBatch) -> None:
     from . import diagnostic
     if diagnostic.run_api(db, batch.assessment_id, correlation_id=batch.id[:8]):
         db.commit()
-    # Moteur sur cette instance (le NAS) : la correction part seule en fond, une fois
-    # le lot sorti de la lecture (services.correction_job).
-    from . import correction_job
-    correction_job.wake(batch.assessment_id)
 
 
 # ----------------------------------------------- chemin sans scan (tests)
@@ -1258,6 +1257,8 @@ def process_batch(db: Session, batch: ScanBatch, ocr_mode_override: str | None =
             db.commit()
         else:
             finalize_batch(db, batch)
+        from . import correction_job
+        correction_job.wake(batch.assessment_id)
         return
 
     _after_reading(db, batch, assessment)

@@ -565,7 +565,18 @@ def _batch_view(db: Session, b: ScanBatch) -> dict:
     (pipeline.finalize_reviewed_batches)."""
     view = _cached_batch_view(db, b)
     # correction par l'IA sur cette instance : en cours, en file ou en pause (spinner)
-    view["llm_job"] = correction_job.state_of(b.assessment_id) if view.get("pending_llm_queued") else None
+    llm_job = correction_job.state_of(b.assessment_id)
+    if not (view.get("pending_llm_queued") or view.get("pending_llm")
+            or (llm_job and llm_job["state"] == "running")):
+        llm_job = None
+    view["llm_job"] = ({**llm_job, "engine": settings.correction_engine}
+                       if llm_job and not view["error"] and view["status"] in ("graded", "review_pending")
+                       else None)
+    if view["llm_job"] and llm_job["state"] in ("queued", "running"):
+        view["segments"] = [
+            {**step, "state": "blue"} if step["phase"] == "correct" else step
+            for step in view["segments"]
+        ]
     view["archived"] = b.archived_at is not None
     view["archived_at"] = str(b.archived_at) if b.archived_at else None
     return view

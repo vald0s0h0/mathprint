@@ -21,7 +21,7 @@ import ActionsMenu from '../components/ActionsMenu'
 import MathText, { MathAnswer } from '../components/MathText'
 import { type Segment, stepWidths } from '../components/SegmentBar'
 import { type LateJob, lateJobNames } from '../components/LateJobs'
-import ScanLotRow, { type AppreciationProgress, type Lot, type LotHandlers, type LotStage, type OcrLocal } from '../components/ScanLotRow'
+import ScanLotRow, { llmIsBusy, type AppreciationProgress, type LlmJob, type Lot, type LotHandlers, type LotStage, type OcrLocal } from '../components/ScanLotRow'
 import PrintButton from '../components/PrintButton'
 import type { OcrBatchRef } from '../components/OcrAssistant'
 import { OcrAssistant, RefineCorrectionModal } from '../components/lazyModals'
@@ -43,7 +43,7 @@ type Batch = {
   error: string | null; pending_reviews: number; pending_ocr: number; pending_llm: number
   pending_llm_queued?: number
   /** Correction par l’IA sur le serveur (NAS) : en cours, en file ou en pause. */
-  llm_job?: { state: 'running' | 'queued' | 'paused'; message?: string; until?: string } | null
+  llm_job?: LlmJob | null
   // lecture locale sur le Mac (mode cascade) : découpes lues / total, worker joignable ?
   ocr_local?: OcrLocal | null
   // élèves jamais revenus à la finalisation (jamais pénalisés, cf. services
@@ -163,6 +163,7 @@ function stageOf(b: Batch): Stage {
   if (b.error) return 'error'
   if (b.status === 'finalized' || b.status === 'overlay_ready') return 'done'
   if (b.status === 'ocr_review_pending' || b.pending_ocr > 0) return 'ocr_review'
+  if (llmIsBusy(b.llm_job)) return 'processing'
   if (b.status === 'graded' || b.status === 'review_pending') {
     // dès la dernière revue tranchée, le serveur enchaîne seul sur la
     // finalisation et les copies corrigées (halte « Valider » supprimée,

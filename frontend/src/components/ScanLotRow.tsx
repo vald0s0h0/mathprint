@@ -13,24 +13,37 @@ import { LateConflictButton } from './LateJobs'
 import PrintButton from './PrintButton'
 import SegmentBar, { STEP_COUNT, type Segment } from './SegmentBar'
 
-type LlmJob = LotHandlers['llmJob']
+export type LlmJob = { state: 'running' | 'queued' | 'paused'; engine?: string; until?: string }
 
-function llmLabel(job: LlmJob): string {
-  if (!job) return 'Correction en attente'
-  if (job.state === 'running') return 'Correction par l’IA en cours'
-  if (job.state === 'paused') return 'Correction par l’IA en pause'
-  return 'Correction par l’IA à venir'
+export function llmIsBusy(job: LlmJob | null | undefined): boolean {
+  return job?.state === 'running' || job?.state === 'queued'
 }
 
-function llmTooltip(job: LlmJob): string {
-  const tail = ' Aucune note n’est finale avant : vous pouvez aussi les corriger vous-même.'
-  if (!job) return 'Réponses rédigées en attente de la commande vague, lancée depuis le Mac.' + tail
-  if (job.state === 'running') return 'L’IA corrige ces réponses en arrière-plan ; le lot se met à jour seul.' + tail
+function llmLabel(job: LlmJob | null | undefined): string {
+  if (!job) return 'Correction en attente'
+  const engine = job.engine === 'terra' ? 'Terra' : 'l’IA'
+  if (job.state === 'running') return `Correction par ${engine} en cours`
+  if (job.state === 'paused') return `Correction par ${engine} en pause`
+  return `Correction par ${engine} en file`
+}
+
+function llmTooltip(job: LlmJob | null | undefined): string {
+  if (!job) return 'Réponses rédigées en attente de la commande vague, lancée depuis le Mac.'
+  if (job.state === 'running') return 'Attendez la fin de la correction automatique. Le lot se met à jour seul.'
   if (job.state === 'paused') {
     const at = job.until ? new Date(job.until).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''
-    return `L’IA est indisponible pour l’instant${at ? ` : reprise vers ${at}` : ''}.` + tail
+    return `Le moteur est indisponible pour l’instant${at ? ` : reprise vers ${at}` : ''}.`
   }
-  return 'Ces réponses passent à l’IA dès qu’elle a fini le lot en cours.' + tail
+  return 'La correction démarre automatiquement dès que le moteur est disponible.'
+}
+
+export function LlmStatusButton({ job }: { job: LlmJob | null | undefined }) {
+  return (
+    <Button size="xs" variant="light" leftSection={<Loader size={14} />}
+      disabled data-testid="llm-queued">
+      {llmLabel(job)}
+    </Button>
+  )
 }
 
 export type LotStage =
@@ -131,7 +144,7 @@ export type LotHandlers = {
   /** Réponses « correction en attente » de la commande vague (lot principal seulement). */
   pendingLlmQueued?: number
   /** Correction par l’IA sur le serveur : en cours, en file ou en pause (null : vague manuelle). */
-  llmJob?: { state: 'running' | 'queued' | 'paused'; message?: string; until?: string } | null
+  llmJob?: LlmJob | null
   onPreview: () => void
   onOcr: () => void
   onCorrect: (scope: 'flagged' | 'all') => void
@@ -170,6 +183,7 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
   // lecture sur le Mac : tant qu'il lit (ou revient), OCRiser attend ses propositions
   const mac = macStateOf(lot.ocrLocal)
   const macBusy = mac === 'mac_reading' || mac === 'mac_offline'
+  const llmBusy = llmIsBusy(h.llmJob)
   // Rend 4 cellules de la grille de la carte (voir Corrections) : taille du lot,
   // pipeline (avec « Distribué »), élèves, actions — alignées d'une ligne à l'autre.
   return (
@@ -226,7 +240,7 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
                 onClick={h.onOcrFallback} data-testid="ocr-fallback">Lire avec Mathpix</Button>
             </Tooltip>
           )}
-          {lot.stage === 'processing' && !lot.ocrLocal && (
+          {lot.stage === 'processing' && !lot.ocrLocal && !llmBusy && (
             <Button size="xs" variant="light" loading disabled>Correction en cours…</Button>
           )}
           {/* OCRiser = intervention humaine (orange), une fois le Mac fini (ou en retard) */}
@@ -244,16 +258,16 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
               Relancer
             </Button>
           )}
-          {lot.stage === 'review' && (h.pendingLlmQueued ?? 0) > 0 && (
+          {llmBusy && <LlmStatusButton job={h.llmJob} />}
+          {lot.stage === 'review' && !llmBusy && (h.llmJob || (h.pendingLlmQueued ?? 0) > 0) && (
             <Tooltip multiline maw={300} label={llmTooltip(h.llmJob)}>
               <Badge size="lg" variant="light" color={h.llmJob?.state === 'paused' ? 'orange' : 'gray'}
-                radius="sm" tt="none" data-testid="llm-queued"
-                leftSection={h.llmJob && h.llmJob.state !== 'paused' ? <Loader size={12} color="gray" /> : undefined}>
-                {llmLabel(h.llmJob)} ({h.pendingLlmQueued})
+                radius="sm" tt="none" data-testid="llm-queued">
+                {llmLabel(h.llmJob)} ({(h.pendingLlmQueued ?? 0) + (h.llmJob ? h.pendingLlm ?? 0 : 0)})
               </Badge>
             </Tooltip>
           )}
-          {lot.stage === 'review' && (
+          {lot.stage === 'review' && !llmBusy && (
             <Button size="xs" color="orange" leftSection={<ScanLine size={14} />}
               onClick={() => h.onCorrect('flagged')}>
               Corriger les copies ({lot.pendingReviews})
@@ -329,14 +343,14 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
                 Annuler la distribution
               </Menu.Item>
             )}
-            {(ready || lot.stage === 'review') && h.onSlideshow && (
+            {(ready || (lot.stage === 'review' && !llmBusy)) && h.onSlideshow && (
               <Tooltip position="left" label="Corriger au tableau : exercices du plus facile au plus dur, résultats des élèves, correction">
                 <Menu.Item leftSection={<Presentation size={14} />} onClick={h.onSlideshow}>
                   Lancer diaporama
                 </Menu.Item>
               </Tooltip>
             )}
-            {(ready || lot.stage === 'review') && h.onExportSlideshow && (
+            {(ready || (lot.stage === 'review' && !llmBusy)) && h.onExportSlideshow && (
               <Tooltip position="left" label="Le diaporama en un seul fichier HTML, images comprises, à ouvrir sans connexion">
                 <Menu.Item leftSection={<Download size={14} />} onClick={h.onExportSlideshow}>
                   Exporter diaporama
@@ -362,14 +376,14 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
                 </Menu.Item>
               </Tooltip>
             )}
-            {lot.stage === 'processing' && (
+            {lot.stage === 'processing' && !llmBusy && (
               <Tooltip position="left" label="Si la correction semble bloquée, relancez-la">
                 <Menu.Item leftSection={<RefreshCw size={14} />} onClick={h.onRetry}>
                   Relancer
                 </Menu.Item>
               </Tooltip>
             )}
-            {lot.stage === 'review' && (h.pendingLlm ?? 0) > 0 && h.onRetryLlm && (
+            {lot.stage === 'review' && !h.llmJob && (h.pendingLlm ?? 0) > 0 && h.onRetryLlm && (
               <Tooltip position="left" label="Retenter uniquement les verdicts DeepSeek indisponibles, sans refaire l’OCR">
                 <Menu.Item leftSection={<RefreshCw size={14} />} onClick={h.onRetryLlm}>
                   Relancer l’IA ({h.pendingLlm})
