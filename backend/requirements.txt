@@ -1,4 +1,6 @@
 fastapi>=0.115
+# 1.46 a changé get_logger : la télémétrie de fastapi (0.160+) plante à chaque requête
+opentelemetry-api>=1.44,<1.46
 uvicorn[standard]>=0.32
 sqlalchemy>=2.0
 pydantic>=2.9
