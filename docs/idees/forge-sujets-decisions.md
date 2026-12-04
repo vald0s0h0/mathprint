@@ -393,6 +393,14 @@ L'écran affiche cette répartition dans une barre. Dis-moi si tu préfères 50 
 
 **Décidé** : hors des trois modes tant que le test papier n'est pas passé.
 
+**Révisé le 2026-12-04** : les figures à compléter et les tracés libres (`geo_construction`,
+lus par la CV) entrent dans le mode Computer Vision et comptent dans sa part de 60 %. Une
+carte CV à écrire sur une compétence où construire est le savoir-faire évalué devient un
+tracé une fois sur deux (`planner._new_item`). Les figures d'énoncé (illustrations, dessins,
+figures géométriques), elles, ne changent pas le mode : l'assistant les écrit en TikZ, et sa
+consigne les encourage dès qu'elles servent la leçon, le chapitre ou l'exercice. TikZ
+compile sur le NAS (Tectonic dans l'image, DEPLOIEMENT_NAS.md §12).
+
 
 37 - ⚠️ **Les combinaisons impossibles.**
 

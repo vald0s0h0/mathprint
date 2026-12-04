@@ -90,10 +90,11 @@ def test_failed_lot_backs_off(monkeypatch):
 def test_codex_effort_and_sol_engine(monkeypatch):
     monkeypatch.setattr(cli_llm, "codex_binary", lambda: "codex")
     monkeypatch.setattr(settings, "vague_model_sol", "gpt-sol")
-    calls = []
+    calls, envs = [], []
 
-    def run(cmd, stdin, cwd, timeout=None):
+    def run(cmd, stdin, cwd, timeout=None, *, env=None):
         calls.append(cmd)
+        envs.append(env)
         return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
 
     monkeypatch.setattr(cli_llm, "_run", run)
@@ -102,5 +103,7 @@ def test_codex_effort_and_sol_engine(monkeypatch):
     assert cmd[cmd.index("--model") + 1] == "gpt-sol"
     assert "model_reasoning_effort=xhigh" in cmd
     assert cmd[-2:] == ["--", "-"]
+    # hors demande isolée, l'environnement nettoyé par défaut (cli_llm.clean_env)
+    assert envs[-1] is None
     cli_llm.ask("sol", "SYS", "TXT")
     assert not any("model_reasoning_effort" in c for c in calls[-1])

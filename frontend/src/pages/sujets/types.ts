@@ -43,7 +43,7 @@ export type Sujet = {
 }
 
 export const MODE_INFO: Record<Mode, { label: string; desc: string; color: string; weight: number }> = {
-  cv: { label: 'Computer Vision', desc: 'QCM, grilles, relier · corrigé aussitôt', color: 'indigo', weight: 60 },
+  cv: { label: 'Computer Vision', desc: 'QCM, grilles, relier, figures à compléter et tracés · corrigé aussitôt', color: 'indigo', weight: 60 },
   ocr1: { label: 'OCR simple', desc: 'réponse courte, trous, tableau · lue sur une ligne', color: 'teal', weight: 25 },
   ocrn: { label: 'OCR multiligne', desc: 'rédaction · corrigée par l’IA, cas douteux revus', color: 'pink', weight: 15 },
 }
@@ -81,6 +81,7 @@ export const FORMAT_LABEL: Record<string, string> = {
   qcm_single: 'QCM', qcm_multiple: 'QCM à plusieurs réponses', checkbox_grid: 'Grille à cocher',
   matching: 'Relier', short_text: 'Réponse courte', multi_blank: 'Texte à trous',
   table_fill: 'Tableau à remplir', multiline_text: 'Rédaction', composite: 'Situation en plusieurs parties',
+  geo_construction: 'Figure à compléter ou tracé',
 }
 export const formatLabel = (t: string) => FORMAT_LABEL[t] ?? t
 

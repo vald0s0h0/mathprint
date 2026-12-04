@@ -1433,6 +1433,27 @@ def response_scan(response_id: str, cell: int | None = None,
     return FileResponse(path, media_type="image/png")
 
 
+@router.get("/responses/{response_id}/expected")
+def response_expected(response_id: str, cell: int | None = None, db: Session = Depends(get_db)):
+    """Réponse attendue au cadrage de `response_scan` : la page imprimée de la copie,
+    l'attendu écrit à la main en rouge, découpée comme le crop de l'élève (la case
+    seule si son crop existe, sinon la zone entière)."""
+    from ..services import expected_view
+
+    resp = db.get(StudentResponse, response_id)
+    item = db.get(CopyItem, resp.copy_item_id) if resp else None
+    zone = db.get(ResponseZone, resp.zone_id) if resp and resp.zone_id else None
+    copy = db.get(Copy, item.copy_id) if item else None
+    if not zone or not copy:
+        raise HTTPException(404, "Aucune zone imprimée")
+    rect = None
+    if cell is not None and _zone_crop_path(copy.assessment_id, zone.id, cell).exists():
+        rect = expected_view.cell_rect(zone, item, cell)
+    png = expected_view.render(item, zone, copy.assessment_id, rect)
+    return Response(content=png, media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=300"})
+
+
 class ResolveIn(BaseModel):
     action: str          # accept | set_score | set_ratio | cancel_item | set_cells | correct_ocr | rescan
     score: float | None = None
@@ -1669,17 +1690,39 @@ def finalize(batch_id: str, db: Session = Depends(get_db)):
 
 
 class BatchFlagsIn(BaseModel):
+    overlay_printed: bool | None = None
     overlay_distributed: bool | None = None
     wave: int = 0
 
 
 @router.patch("/batches/{batch_id}")
 def update_batch_flags(batch_id: str, body: BatchFlagsIn, db: Session = Depends(get_db)):
-    """Suivi manuel de la seule distribution post-overlay. L'impression est
-    exclusivement posée par routers.printing après un envoi CUPS réussi."""
+    """Suivi manuel post-overlay : la distribution, et « Overlay imprimé » quand
+    l'impression a eu lieu hors de l'application (routers.printing le pose seul
+    après un envoi CUPS réussi), ou son annulation après une coche par erreur."""
     b = db.get(ScanBatch, batch_id)
     if not b:
         raise HTTPException(404)
+    if body.overlay_printed is False:
+        distributed = ((b.waves_json or {}).get(str(body.wave)) or {}).get("distributed") \
+            if body.wave else b.overlay_distributed
+        if distributed:
+            raise HTTPException(409, "Annulez d’abord la distribution de ces copies")
+        late_copies.mark_wave_printed(db, b.assessment_id, body.wave, printed=False)
+        db.flush(); db.refresh(b)
+    if body.overlay_printed:
+        # mêmes conditions que la vue : la première vague reste imprimable pendant
+        # la correction d'une copie tardive, une vague tardive a son propre overlay
+        if body.wave:
+            ready = late_copies.wave_overlay_ready(db, b, body.wave)
+        else:
+            assessment = db.get(Assessment, b.assessment_id)
+            ready = b.status == "overlay_ready" or bool(
+                b.overlay_wave and assessment and assessment.status == "finalized")
+        if not ready or b.refine_rev > b.overlay_rev:
+            raise HTTPException(409, "L’overlay doit être à jour pour être marqué imprimé")
+        late_copies.mark_wave_printed(db, b.assessment_id, body.wave)
+        db.flush(); db.refresh(b)
     if body.overlay_distributed is not None:
         if body.wave:
             late_copies.set_wave_state(b, body.wave, distributed=body.overlay_distributed)

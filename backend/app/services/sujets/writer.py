@@ -76,14 +76,20 @@ def _slot(entry: dict, forge) -> dict:
     level = int(item.get("level") or 2)
     palier = item.get("palier")
     if palier is not None:
-        level = 3 if palier == 2 else 2      # guides permis sur un moyen, interdits sur un difficile
+        level = catalog.palier_level(palier)   # guides permis sur un moyen, interdits sur un difficile
     base = {"slot": entry["slot"], "level": level, "difficulty": forge.LEVEL_NAMES[level],
             "size": item.get("size") or "M", "figure": False}
     if item["response_type"] == "composite":
         return {**base, "kind": "problem", "competencies": item["codes"] or [],
                 "response_type": "composite", "parts": 1 if palier == 2 else 3}
-    return {**base, "kind": "exercise", "competency": (item["codes"] or [""])[0],
+    slot = {**base, "kind": "exercise", "competency": (item["codes"] or [""])[0],
             "response_type": item["response_type"]}
+    if item["response_type"] in catalog.DRAW_TYPES:
+        # figure à compléter ou tracé libre : mode et taille du plan (planner._new_item,
+        # au même niveau), sur lesquels la page a été calculée ; la forge vérifie le mode
+        slot.update(trace_mode=item.get("trace_mode"),
+                    size=item.get("size") or forge.TRACE_SIZES.get(level, slot["size"]))
+    return slot
 
 
 def prepare_run(db: Session, sujet: Sujet, entries: list[dict], label: str) -> Path:
@@ -120,7 +126,7 @@ def prepare_run(db: Session, sujet: Sujet, entries: list[dict], label: str) -> P
     context_path = forge.compose_context(
         run / "contexte.md", subject=subject, programme=programme, grids=[grid],
         lesson_text="\n\n".join(extracts) or "(Pas de leçon écrite pour ce chapitre : appuie-toi sur le référentiel.)",
-        referential=referential, whole_lesson="\n\n".join(whole))
+        referential=referential, whole_lesson="\n\n".join(whole), figures=True)
     lesson_file = run / "lecon.md"
     lesson_file.write_text("\n\n".join(extracts) or "", encoding="utf-8")
     # anti-copie (forge.copy_corpus) : les sources des chapitres, réunies
@@ -187,8 +193,16 @@ def _slot_brief(entry: dict, comp_labels: dict, forge, db: Session) -> str:
     labels = "; ".join(f"{c} — {comp_labels.get(c, '')}" for c in codes if c)
     out = [f"- **{slot['slot']}** · {item['role_label']} · {slot['kind']} · {slot['difficulty']} · "
            f"format `{slot['response_type']}` · taille {slot['size']} · {lo}–{hi} s · compétence(s) : {labels}"]
+    if slot["response_type"] in catalog.DRAW_TYPES:
+        out.append(f"  Tracé lu par la CV : {forge.trace_brief(slot)}. Figure de départ dans `construction` "
+                   "(contrat « Géométrie à tracer »), pas dans `figure`.")
+    elif any(catalog.figure_friendly(comp_labels.get(c, "")) for c in codes if c):
+        out.append("  Figure d'énoncé recommandée : cette compétence se lit mieux sur un dessin "
+                   "(figure codée, repère, graphique, schéma de la situation). Ne t'en passe que si "
+                   "elle n'apporte rien à cette question.")
     if slot["kind"] == "problem":
-        allowed = entry.get("types") or []
+        # un tracé est toujours une carte seule (contrôle de la forge) : jamais une partie
+        allowed = [t for t in entry.get("types") or [] if t not in catalog.DRAW_TYPES]
         out.append(f"  Composite de {slot['parts']} partie(s) au plus, avec un titre ; chaque partie porte "
                    "sa `competency` (toutes les compétences listées doivent être couvertes).")
         if allowed:
@@ -228,7 +242,16 @@ Un seul objet JSON :
  "consigne_non_suivie": ["demande du professeur que tu n'as pas pu suivre, et pourquoi"]}
 
 - Une famille par emplacement « À ÉCRIRE », au contrat des formats ci-dessus (jeux, `<<…>>`, dispositions).
-- Pas de figure (`"figure": null`) : l'assistant n'imprime pas encore de nouvelle figure.
+- Figures d'énoncé : utilise-les dès qu'elles servent la leçon, le chapitre ou l'exercice.
+  Une figure géométrique codée, un repère, un graphique, un diagramme, un schéma de la situation
+  (plan, carte, objet) se lit plus vite qu'une phrase et évite de donner la réponse dans le texte.
+  Une figure s'écrit en TikZ dans la charte (« Figures : charte commune ») :
+  `"figure": {"kind": "tikz", "spec": {"tikz": "\\begin{tikzpicture}…\\end{tikzpicture}"}}` ;
+  dans un composite, une partie peut porter sa propre figure. Prévois sa taille dès le dessin
+  (93 × 90 mm au plus) ; les valeurs qui changent d'un jeu à l'autre s'écrivent `<<…>>` dans le
+  dessin aussi. Pas de figure décorative : `"figure": null` quand le dessin n'aide pas.
+- Figures à compléter et tracés libres : seulement aux emplacements `geo_construction` ; ils sont
+  lus par la CV (correction gratuite) et comptent comme des réponses à cocher.
 - Toutes les cartes forment UN sujet : progression du facile au difficile, aucune question qui en
   trahit une autre, aucun doublon avec les cartes de la banque listées, pas deux fois le même guide.
 - Les champs que le script déduit peuvent être omis : `family_id`, `leak_keys`, `gives`.

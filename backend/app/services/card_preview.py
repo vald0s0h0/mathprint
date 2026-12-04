@@ -55,11 +55,13 @@ def _legible_part(part: dict) -> dict:
 
 
 def _answers(c, meta: dict, expected: dict, rtype: str, zone: dict,
-             grading: dict, inline: bool = False):
-    """Réponses de relecture, sans changer un seul placement du sujet."""
+             grading: dict, inline: bool = False, pen=None):
+    """Réponses de relecture, sans changer un seul placement du sujet. `pen` :
+    couleur de l'écriture (bleu stylo par défaut ; rouge dans la correction)."""
+    pen = pen or _PEN
     c.saveState()
-    c.setStrokeColor(_PEN)
-    c.setFillColor(_PEN)
+    c.setStrokeColor(pen)
+    c.setFillColor(pen)
     c.setLineCap(1)
     c.setLineJoin(1)
     c.setLineWidth(2.6)
@@ -93,12 +95,12 @@ def _answers(c, meta: dict, expected: dict, rtype: str, zone: dict,
                         c.line(x, y, x + w, y + h)
                         c.line(x, y + h, x + w, y)
     if meta.get('construction'):
-        construction.draw_expected(c, meta, _PEN)
+        construction.draw_expected(c, meta, pen)
     font, size = _hand_font()
     for field in _fields(rtype, zone, meta, expected, grading, inline):
-        _pen_value(c, field['values'][0], field['rect'], font, size, _PEN)
+        _pen_value(c, field['values'][0], field['rect'], font, size, pen)
     if rtype == 'multiline_text':
-        _check_multiline(c, zone, expected, grading, font, size, color=_PEN)
+        _check_multiline(c, zone, expected, grading, font, size, color=pen)
     c.restoreState()
 
 

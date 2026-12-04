@@ -854,9 +854,9 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
             if assessment and assessment.status == "ready":
                 assessment.status = "printed"
         remember_overlay("submitted")
-        # L'étape « Overlay imprimé » reflète désormais un vrai envoi CUPS
-        # réussi, jamais une coche manuelle dans l'interface. Une passe recto
-        # laisse encore tous les versos à imprimer.
+        # L'étape « Overlay imprimé » suit un envoi CUPS réussi ; la commande
+        # manuelle (PATCH /api/scans/batches) ne sert qu'à une impression faite
+        # hors de l'application. Une passe recto laisse encore les versos à imprimer.
         if overlay and not sample and not single and body.pass_side in ("all", "verso"):
             late_copies.mark_wave_printed(db, body.assessment_id, body.wave)
         db.commit()

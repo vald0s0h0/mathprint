@@ -7,6 +7,7 @@ comme la banque actuelle (60 / 25 / 15).
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,12 +15,15 @@ KINDS = ("flash", "varie", "probleme", "remediation", "examen")
 KIND_LABELS = {"flash": "Flash", "varie": "Varié", "probleme": "Problème",
                "remediation": "Remédiation", "examen": "Examen"}
 
-# Modes de réponse et formats qu'ils couvrent. Les tracés restent hors des modes
-# tant que le test papier n'est pas passé (décision 36).
+# Modes de réponse et formats qu'ils couvrent. Depuis le 04/12, les figures à
+# compléter et les tracés libres (`geo_construction`, lus par la CV) comptent dans le
+# mode Computer Vision, donc dans sa part de 60 %. Une figure d'énoncé (illustration,
+# dessin, figure géométrique) ne change pas le mode : c'est la réponse qui le fixe.
 MODES = ("cv", "ocr1", "ocrn")
 MODE_LABELS = {"cv": "Computer Vision", "ocr1": "OCR simple", "ocrn": "OCR multiligne"}
+DRAW_TYPES = ("geo_construction",)
 MODE_TYPES = {
-    "cv": ("qcm_single", "qcm_multiple", "checkbox_grid", "matching"),
+    "cv": ("qcm_single", "qcm_multiple", "checkbox_grid", "matching", "geo_construction"),
     "ocr1": ("short_text", "multi_blank", "table_fill"),
     "ocrn": ("multiline_text",),
 }
@@ -43,6 +47,64 @@ PALIER_LEVELS = ([1, 4], [5, 7], [8, 10])
 GUIDE_REACH_DEFAULT = 25
 
 
+# Compétence où construire est le savoir-faire évalué : ses cartes CV à écrire peuvent
+# être des tracés. La leçon le déclare (« Tracés : central | partiel | aucun », comme
+# pour la forge, forge.trace_profile) ; faute de déclaration, l'intitulé doit porter un
+# verbe de construction ET un objet géométrique : « Construire un tableau » ou
+# « Transformer une fraction » ne se tracent pas.
+_TRACE_VERB_RE = re.compile(r"\b(construi|trac|transform|reprodui|compl[eéè]t)", re.I)
+_GEOMETRY_RE = (
+    r"figures?|triangles?|cercles?|disques?|arcs?|angles?|droites?|demi-droites?|segments?|"
+    r"polygones?|quadrilat\w*|rectangles?|losanges?|carr[ée]s?|parall[eé]logrammes?|trap[eè]zes?|"
+    r"m[ée]diatrices?|bissectrices?|hauteurs?|perpendiculaires?|parall[eè]les?|sym[ée]tri\w*|"
+    r"translat\w*|rotations?|homoth[ée]ti\w*|agrandissements?|patrons?|solides?|cubes?|pav[ée]s?|"
+    r"prismes?|pyramides?|c[ôo]nes?|cylindres?|sph[eè]res?|vecteurs?|rep[eè]res?|points?|courbes?")
+_GEOMETRY_LABEL_RE = re.compile(rf"\b({_GEOMETRY_RE})\b", re.I)
+# Compétence où une figure d'énoncé aide presque toujours : géométrie, repères, graphiques.
+# Mots entiers seulement : « aire » n'est pas dans « nécessaire », ni « plan » dans « planifier ».
+_FIGURE_LABEL_RE = re.compile(
+    rf"\b({_GEOMETRY_RE}|coordonn[ée]es?|graphiques?|diagrammes?|histogrammes?|boules?|sections?|"
+    r"thal[eè]s|pythagore|trigonom[ée]tri\w*|cosinus|sinus|tangentes?|aires?|p[ée]rim[eè]tres?|"
+    r"volumes?|m[ée]dianes?|fonctions?|droites? gradu[ée]es?|abscisses?|ordonn[ée]es?|plans?|"
+    r"cartes?|[ée]chelles?)\b", re.I)
+
+
+def traceable(label: str, declared: str | None = None) -> bool:
+    """`declared` : profil déclaré par la leçon (central, partiel, aucun), prioritaire."""
+    if declared:
+        return declared != "aucun"
+    label = label or ""
+    return bool(_TRACE_VERB_RE.search(label) and _GEOMETRY_LABEL_RE.search(label))
+
+
+def declared_traces(db, comp) -> str | None:
+    """Profil de tracés que la leçon de la compétence déclare, ou None (pas de leçon,
+    pas de ligne « Tracés : », forge absente) : la règle de la forge, sans sa devinette."""
+    from ...models import CompetencyFramework
+    framework = db.get(CompetencyFramework, comp.framework_id)
+    if framework is None:
+        return None
+    try:
+        from .writer import modules
+        forge = modules().forge
+        lesson = forge.lecon_path(framework.program_id, framework.grade_level, comp.chapter_code,
+                                  framework.subject_id)
+        profile, origin = forge.trace_profile(lesson, forge.comp_code(comp))
+    except Exception:  # noqa: BLE001 - sans forge ni leçon, l'intitulé décide
+        return None
+    return profile if origin == "leçon" else None
+
+
+def figure_friendly(label: str) -> bool:
+    return bool(_FIGURE_LABEL_RE.search(label or "")) or traceable(label)
+
+
+def palier_level(palier: int) -> int:
+    """Niveau des cartes d'un palier : moyen (guides permis) pour l'accompagné et le
+    guidé, difficile pour l'autonome. Le plan et la rédaction le partagent."""
+    return 3 if palier == 2 else 2
+
+
 def defaults(kind: str) -> dict:
     base = DEFAULTS[kind]
     return {"pages": 1, "note": "control", "base": 20, "modes": list(base["modes"]),
@@ -64,8 +126,9 @@ def shares(modes: list[str]) -> dict[str, float]:
 
 def response_modes(response_type: str, grading: dict | None = None,
                    expected: dict | None = None) -> set[str]:
-    """Modes qu'un exercice demande : ceux de ses parties pour un composite.
-    Un format inconnu ou un tracé ne rentre dans aucun mode (ensemble avec None)."""
+    """Modes qu'un exercice demande : ceux de ses parties pour un composite. Un tracé
+    (`geo_construction`) est lu par la CV et compte donc en mode `cv` ; un format
+    inconnu ne rentre dans aucun mode (ensemble avec None)."""
     if response_type == "composite":
         parts = (expected or {}).get("parts") or (grading or {}).get("parts") or []
         found: set = set()

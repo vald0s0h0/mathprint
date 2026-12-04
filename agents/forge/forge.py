@@ -537,12 +537,14 @@ def _error_list(subject: str, lesson_text: str) -> str:
 
 def compose_context(path: Path, *, subject: str, programme: str, grids: list[list[dict]],
                     lesson_text: str, referential: Path, extras: list[Path] | None = None,
-                    whole_lesson: str | None = None) -> Path:
+                    whole_lesson: str | None = None, figures: bool = False) -> Path:
     """Le contexte d'une préparation, en UN fichier lu une seule fois : seulement ce
     qui sert à ces grilles, du plus général au plus spécifique."""
     slots = [s for grid in grids for s in grid]
     formats = {s.get("response_type") for s in slots}
-    figures = any(s.get("figure") for s in slots) or bool(formats & set(DRAW_TYPES))
+    # `figures` : la charte est lue même sans emplacement à figure (assistant Sujets :
+    # le rédacteur ajoute une figure d'énoncé là où elle aide)
+    figures = figures or any(s.get("figure") for s in slots) or bool(formats & set(DRAW_TYPES))
     parts: list[tuple[str, str]] = []
 
     def add(title: str, file: Path | None = None, text: str | None = None):

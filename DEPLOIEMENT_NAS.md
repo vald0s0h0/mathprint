@@ -466,6 +466,13 @@ L'image `api` contient le binaire `codex` (Dockerfile, `CODEX_VERSION`) et la fo
 (`/app/agents/forge`). La connexion vit dans `volumes/data/codex/` (`CODEX_HOME=/data/codex`) :
 elle survit aux mises à jour de l'image. Ce dossier contient un jeton : ne le partagez pas.
 
+**Figures TikZ** : l'image contient aussi Tectonic (`TECTONIC_VERSION`), avec les paquets
+LaTeX de la charte préchargés au build. Les figures écrites par l'assistant sont compilées
+sur le NAS, une à la fois (environ 240 Mo de mémoire au pic), et gardées dans
+`volumes/data/tikz/` (`MATHPRINT_TIKZ_DIR`) ; la réserve livrée avec le code reste lue en
+premier. Essai : `sudo docker exec mathprint-api-1 python -c "from app.services import tikzfig; print(tikzfig.warm())"`
+(un nombre d'octets = TeX marche).
+
 **Mise en route** (une fois, en SSH sur le NAS, dans `/volume1/docker/mathprint`) :
 
 1. Dans `compose.yaml`, service `api`, ajouter les variables du bloc « IA en ligne de

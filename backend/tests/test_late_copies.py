@@ -648,3 +648,29 @@ def test_a_closed_job_without_sheets_is_not_listed(world):
     late_copies.set_wave_state(batch, 1, closed=True)
     world.db.commit()
     assert scans_router._batch_view(world.db, batch)["late_jobs"] == []
+
+
+def test_overlay_printed_elsewhere_can_be_marked_by_hand(world):
+    batch = _first_round(world)
+    _, batch = _deposit(world, _scan(world.pages["Chloé"]))
+    _correct_all(world, batch)
+    assert _job(world, batch)["stage"] == "print"
+    scans_router.update_batch_flags(batch.id, scans_router.BatchFlagsIn(
+        overlay_printed=True, wave=1), world.db)
+    world.db.refresh(batch)
+    assert _job(world, batch)["stage"] == "distribute"
+    batch.overlay_printed = False
+    world.db.commit()
+    scans_router.update_batch_flags(batch.id, scans_router.BatchFlagsIn(overlay_printed=True), world.db)
+    world.db.refresh(batch)
+    assert batch.overlay_printed is True
+
+
+def test_stale_overlay_cannot_be_marked_printed(world):
+    batch = _first_round(world)
+    batch.overlay_printed = False
+    batch.refine_rev = batch.overlay_rev + 1
+    world.db.commit()
+    with pytest.raises(HTTPException) as e:
+        scans_router.update_batch_flags(batch.id, scans_router.BatchFlagsIn(overlay_printed=True), world.db)
+    assert e.value.status_code == 409

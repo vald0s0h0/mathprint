@@ -45,6 +45,15 @@ export default function StudentRosterModal({ classId, className, opened, onClose
     load()
   }, [opened, classId])
 
+  useEffect(() => {
+    if (!opened) return
+    function onRosterChanged(event: Event) {
+      if ((event as CustomEvent<string>).detail === classId) load()
+    }
+    window.addEventListener('mathprint:roster-changed', onRosterChanged)
+    return () => window.removeEventListener('mathprint:roster-changed', onRosterChanged)
+  }, [opened, classId])
+
   async function act(run: () => Promise<unknown>, message?: string) {
     setBusy(true)
     try {

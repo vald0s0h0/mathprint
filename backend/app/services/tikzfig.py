@@ -6,12 +6,15 @@ de la charte `assets/tikz/kn-figures.tex` (style « D5 »). Le contrôle ci-dess
 refuse donc ce qui la contournerait : épaisseur, police ou échelle imposées,
 couleur hors palette, et toute commande qui lit, écrit ou redéfinit.
 
-Où l'on compile. Les exercices ne se génèrent que sur le Mac, qui a Tectonic.
-Chaque figure compilée y est rangée dans `app/data/tikz/<clé>.png`, dossier
-livré avec le code : le NAS, sans TeX, lit cette réserve et ne compile jamais.
-La clé dépend du dessin ET de la charte (`CHARTE_VERSION`) : changer la charte
-oblige à recompiler sur le Mac (`scripts/tikz_prerender.py`), et un test refuse
-de livrer un exercice dont la figure manque dans la réserve.
+Où l'on compile. Le Mac et, depuis le 04/12, le NAS ont Tectonic (l'image api
+l'embarque, paquets LaTeX préchargés). Sur le Mac, chaque figure compilée est
+rangée dans `app/data/tikz/<clé>.png`, réserve livrée avec le code. Sur le NAS
+(MATHPRINT_TIKZ_DIR=/data/tikz), les figures écrites par l'assistant Sujets vont
+dans ce dossier persistant ; la réserve livrée reste lue en premier. La clé dépend
+du dessin ET de la charte (`CHARTE_VERSION`) : changer la charte oblige à
+recompiler (`scripts/tikz_prerender.py`), et un test refuse de livrer un exercice
+du dépôt dont la figure manque dans la réserve. Une seule compilation à la fois :
+le NAS n'a que 1,75 Go de mémoire.
 
 Toute erreur lève figkit.FigureSpecError avec un message lisible par le modèle
 (« tikz : ligne 4 : Undefined control sequence \\Ptt »).
@@ -25,6 +28,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from .figkit import FigureSpecError, fail
@@ -187,12 +191,38 @@ def figure_key(body: str) -> str:
     return hashlib.sha256(f"{CHARTE_VERSION}{extra}\n{body}".encode()).hexdigest()
 
 
+def _runtime_dir() -> Path | None:
+    """Dossier des figures compilées sur cette instance, hors du code (NAS : /data/tikz)."""
+    from ..config import settings
+    return Path(settings.tikz_dir) if settings.tikz_dir else None
+
+
 def store_path(body: str) -> Path:
+    """La réserve livrée avec le code (celle que remplit le Mac)."""
     return STORE_DIR / f"{figure_key(body)}.png"
 
 
+def cached_path(body: str) -> Path | None:
+    """La figure déjà compilée : réserve livrée, sinon dossier de l'instance."""
+    name = f"{figure_key(body)}.png"
+    runtime = _runtime_dir()
+    for folder in (STORE_DIR, runtime):
+        if folder is not None and (folder / name).exists():
+            return folder / name
+    return None
+
+
+def _write_path(body: str) -> Path:
+    runtime = _runtime_dir()
+    return (runtime if runtime is not None else STORE_DIR) / f"{figure_key(body)}.png"
+
+
+_COMPILE_LOCK = threading.Lock()
+
+
 def tectonic_binary() -> str | None:
-    """Tectonic du Mac ; None sur le NAS (qui lit alors la réserve)."""
+    """Tectonic de cette machine : Homebrew sur le Mac, /usr/local/bin dans l'image du
+    NAS ; None s'il manque (une instance sans Tectonic ne lit que la réserve)."""
     for cand in (os.environ.get("MATHPRINT_TECTONIC"), shutil.which("tectonic"),
                  "/opt/homebrew/bin/tectonic", "/usr/local/bin/tectonic"):
         if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
@@ -234,15 +264,25 @@ def compile_pdf(body: str, binary: str) -> bytes:
             header = header.replace("\\begin{document}", f"\\input{{{name}}}\n\\begin{{document}}")
         (work / "figure.tex").write_text(header + body + "\n\\end{document}\n", encoding="utf-8")
         try:
-            proc = subprocess.run(
-                [binary, "-X", "compile", "--untrusted", "figure.tex"], cwd=work,
-                capture_output=True, text=True, timeout=COMPILE_TIMEOUT_S)
+            with _COMPILE_LOCK:
+                proc = subprocess.run(
+                    [binary, "-X", "compile", "--untrusted", "figure.tex"], cwd=work,
+                    capture_output=True, text=True, timeout=COMPILE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             fail("tikz", f"compilation de plus de {COMPILE_TIMEOUT_S} s : figure trop lourde")
         pdf = work / "figure.pdf"
         if proc.returncode != 0 or not pdf.exists():
             fail("tikz", _compile_error(proc.stderr + "\n" + proc.stdout, header))
         return pdf.read_bytes()
+
+
+def warm(binary: str | None = None) -> int:
+    """Précharge les paquets LaTeX de la charte et de ses kits (services.tikz_warm)."""
+    from . import tikz_warm
+    binary = binary or tectonic_binary()
+    if binary is None:
+        raise RuntimeError("tectonic introuvable")
+    return tikz_warm.warm(binary, _APP_DIR / "assets")
 
 
 def rasterize(data: bytes) -> bytes:
@@ -264,18 +304,20 @@ def rasterize(data: bytes) -> bytes:
 
 def render(params: dict, *, dry: bool = False) -> bytes:
     body = lint(params)
-    cached = store_path(body)
-    if cached.exists():
+    cached = cached_path(body)
+    if cached is not None:
         return cached.read_bytes()
     binary = tectonic_binary()
     if binary is None:
         fail("tikz", "figure absente de la réserve pré-rendue et TeX indisponible ici : "
-                     "les figures TikZ se compilent sur le Mac (scripts/tikz_prerender.py)")
+                     "installez Tectonic (l'image du NAS l'embarque) ou compilez sur le Mac "
+                     "(scripts/tikz_prerender.py)")
     pdf = compile_pdf(body, binary)
     png = rasterize(pdf)
     _store_inspection(body, pdf)
+    cached = _write_path(body)
     try:
-        STORE_DIR.mkdir(parents=True, exist_ok=True)
+        cached.parent.mkdir(parents=True, exist_ok=True)
         tmp = cached.with_suffix(".tmp")
         tmp.write_bytes(png)
         tmp.replace(cached)
@@ -342,5 +384,5 @@ def iter_bodies(obj):
             yield from iter_bodies(value)
 
 
-__all__ = ["render", "validate", "lint", "inspect", "compile_pdf", "rasterize", "store_path", "figure_key", "tectonic_binary",
+__all__ = ["render", "warm", "validate", "lint", "inspect", "compile_pdf", "rasterize", "store_path", "cached_path", "figure_key", "tectonic_binary",
            "iter_bodies", "CHARTE_VERSION", "FigureSpecError", "PALETTE"]

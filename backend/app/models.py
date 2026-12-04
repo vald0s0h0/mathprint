@@ -682,7 +682,8 @@ class ScanBatch(Base):
     progress_json: Mapped[dict] = mapped_column(JSON, default=dict)  # paliers verts/orange pour l'UI
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # suivi post-overlay (§9.5) : `overlay_printed` est posé automatiquement par
-    # un envoi CUPS réussi ; la distribution reste cochée par le professeur et
+    # un envoi CUPS réussi, ou à la main (« Overlay imprimé ») si l'impression a
+    # été faite ailleurs ; la distribution reste cochée par le professeur et
     # grise alors la carte dans Sujets comme dans Corrections.
     overlay_printed: Mapped[bool] = mapped_column(Boolean, default=False)
     overlay_distributed: Mapped[bool] = mapped_column(Boolean, default=False)

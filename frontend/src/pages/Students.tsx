@@ -7,13 +7,13 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { AlertTriangle, GripVertical, Lock, Plus, RefreshCw, Users, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import ClassEditor, { type ClassRow } from '../components/ClassEditor'
 import StudentRosterModal from '../components/StudentRosterModal'
 import CompactClassSelector, { sortClassChoices } from '../components/CompactClassSelector'
-import { CYCLES, useAppState } from '../state/AppState'
+import { CYCLES, useAppState, type Cycle } from '../state/AppState'
 import { masteryColor } from '../utils/mastery'
 import { mathPlain } from '../utils/mathPlain'
 import MathText, { MathAnswer } from '../components/MathText'
@@ -93,17 +93,29 @@ export default function Students() {
   const [reports, setReports] = useState<Report[]>([])
   const [rosterOpen, setRosterOpen] = useState(false)
   const [draggedId, setDraggedId] = useState<string | null>(null)
-  const { cycle, matches, subject } = useAppState()
+  const { cycle, matches, subject, setCycle } = useAppState()
 
   const [wizardOpen, setWizardOpen] = useState(false)
   const [readinessOpen, setReadinessOpen] = useState(false)
   const [familyOpen, setFamilyOpen] = useState(false)
   const [editingClass, setEditingClass] = useState<ClassRow | null>(null)
   const [params] = useSearchParams()
+  const { key: locationKey } = useLocation()
+  const followedClassLink = useRef<string | null>(null)
+  const requestedClass = params.get('class')
   function openWizard() { setEditingClass(null); setWizardOpen(true) }
   function refreshClasses() { api.get<Cls[]>('/api/classes').then(setClasses) }
   useEffect(refreshClasses, [])
   useEffect(() => { if (selClass) void pickClass(selClass) }, [subject])
+
+  useEffect(() => {
+    function onRosterChanged(event: Event) {
+      refreshClasses()
+      if ((event as CustomEvent<string>).detail === selClass?.id && selClass) void pickClass(selClass)
+    }
+    window.addEventListener('mathprint:roster-changed', onRosterChanged)
+    return () => window.removeEventListener('mathprint:roster-changed', onRosterChanged)
+  }, [selClass, subject])
 
   const cycleClasses = useMemo(
     () => sortClassChoices(classes.filter((c) => matches(c.grade_level))), [classes, matches])
@@ -111,12 +123,28 @@ export default function Students() {
   // Première classe sélectionnée automatiquement, et repli sur la première du
   // nouveau cycle lorsque le filtre global change.
   useEffect(() => {
+    if (requestedClass && followedClassLink.current !== locationKey) {
+      const target = classes.find(c => c.id === requestedClass)
+      if (target) {
+        // classe hors du filtre : on passe à son cycle (l'effet repasse alors) ; si le
+        // filtre ne peut pas y passer, le lien est abandonné pour la classe par défaut,
+        // sans quoi la page resterait vide
+        if (!matches(target.grade_level)) {
+          if (CYCLES.includes(target.grade_level as Cycle) && setCycle(target.grade_level as Cycle)) return
+          followedClassLink.current = locationKey
+        } else {
+          followedClassLink.current = locationKey
+          if (selClass?.id !== target.id) void pickClass(target)
+          return
+        }
+      }
+    }
     if (cycleClasses.length === 0) {
       setSelClass(null); setStudents([]); setDetail(null)
     } else if (!selClass || !cycleClasses.some((schoolClass) => schoolClass.id === selClass.id)) {
-      void pickClass(cycleClasses.find(c => c.id === params.get('class')) || cycleClasses[0])
+      void pickClass(cycleClasses[0])
     }
-  }, [cycleClasses, selClass])
+  }, [classes, cycleClasses, locationKey, matches, requestedClass, selClass, setCycle])
 
   async function pickClass(c: Cls) {
     setSelClass(c); setDetail(null)

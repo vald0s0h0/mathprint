@@ -195,13 +195,52 @@ def _item_from_row(n, spec, row, comp_map, bank: Bank) -> dict:
             "relu": row.source == "forge", "situation": spec["situation"], "write": None}
 
 
-def _new_item(n, spec, comps: list[str], comp_map, mode: str | None, modes: list[str]) -> dict:
+# Tracé à écrire (format geo_construction, mode CV) : mode et taille par niveau,
+# comme la grille de la forge (forge.TRACE_PLAN, TRACE_SIZES).
+TRACE_MODE_BY_LEVEL = {1: "quadrillage", 2: "quadrillage", 3: "libre"}
+TRACE_SIZE_BY_LEVEL = {1: "M", 2: "L", 3: "L"}
+
+
+def traceable_ids(db: Session, comps: list[str], comp_map: dict) -> set[str]:
+    """Compétences dont les cartes CV à écrire peuvent être des tracés : la leçon le
+    déclare, sinon l'intitulé (catalog.traceable)."""
+    return {cid for cid in comps if cid in comp_map
+            and catalog.traceable(comp_map[cid].label, catalog.declared_traces(db, comp_map[cid]))}
+
+
+def _new_item(n, spec, comps: list[str], comp_map, mode: str | None, modes: list[str],
+              traces: dict | None = None, traceable: set[str] | frozenset = frozenset(),
+              palier: int | None = None) -> dict:
+    """`traces` : compteur des cartes CV à écrire par compétence de `traceable` ; une sur
+    deux devient un tracé (figure à compléter, ou tracé libre au niveau difficile), sauf
+    sur un automatisme (`small`). Dans un palier, le tracé suit le niveau que la rédaction
+    lui donne (catalog.palier_level)."""
     level = spec["level"]
+    trace_mode = None
+    size = spec["size"]
     if spec["situation"]:
         rtype = "composite"
     else:
         m = mode if mode in modes else modes[0]
         rtype = NEW_TYPE[(m, level)]
+        comp = comp_map.get(comps[0]) if comps else None
+        # un automatisme (Flash) reste une question rapide : jamais un tracé de 4 à 8 min
+        if (m == "cv" and traces is not None and comp is not None and comp.id in traceable
+                and not spec.get("small")):
+            count = traces.get(comp.id, 0)
+            traces[comp.id] = count + 1
+            if count % 2 == 0:
+                drawn = catalog.palier_level(palier) if palier is not None else level
+                rtype, trace_mode = "geo_construction", TRACE_MODE_BY_LEVEL[drawn]
+                size = TRACE_SIZE_BY_LEVEL[drawn]
+    spec = {**spec, "size": size}
+    item = _new_item_dict(n, spec, comps, comp_map, rtype, level)
+    if trace_mode:
+        item["trace_mode"] = trace_mode
+    return item
+
+
+def _new_item_dict(n, spec, comps, comp_map, rtype, level) -> dict:
     return {"n": n, "role": spec["role"], "role_label": spec["label"], "competency_ids": comps,
             "codes": [(comp_map[c].short_id or comp_map[c].code) for c in comps if c in comp_map],
             "response_type": rtype, "level": level, "size": spec["size"], "source": "new",
@@ -259,6 +298,8 @@ def build_version(db: Session, *, kind: str, comps: list[str], modes: list[str],
     specs = template(kind, pages, gabarit)
     seq = _mode_sequence(modes, len(specs))
     items: list[dict] = []
+    traces: dict[str, int] = {}
+    drawable = traceable_ids(db, comps, comp_map)
     comp_cycle = itertools.cycle(comps)
     for i, spec in enumerate(specs):
         spec = {**spec, "level": max(1, min(3, spec["level"] + level_shift))}
@@ -276,7 +317,7 @@ def build_version(db: Session, *, kind: str, comps: list[str], modes: list[str],
             bank.used.add(bank.family(row))
             item = _item_from_row(n, spec, row, comp_map, bank)
         else:
-            item = _new_item(n, spec, chosen, comp_map, mode, spec_modes)
+            item = _new_item(n, spec, chosen, comp_map, mode, spec_modes, traces, drawable, palier)
         if spec.get("points"):
             item["gab_points"] = spec["points"]
         if palier is not None:
@@ -334,6 +375,9 @@ def remediation_plan(db: Session, comps: list[str], class_ids: list[str], comp_m
             if d["competency_id"] in need:
                 need[d["competency_id"]] += 1
     ordered = sorted(comps, key=lambda c: -need[c])
+    drawable = traceable_ids(db, ordered, comp_map)
+    # une carte par compétence : l'alternance « un tracé sur deux » court sur tout le plan
+    traceable_written = 0
     items = []
     for n, cid in enumerate(ordered, start=1):
         row = pick(bank, comps=[cid], mode=None, modes=modes, level=2, situation=False, allow_served=True)
@@ -341,7 +385,11 @@ def remediation_plan(db: Session, comps: list[str], class_ids: list[str], comp_m
         if row is not None:
             item = _item_from_row(n, spec, row, comp_map, bank)
         else:
-            item = _new_item(n, spec, [cid], comp_map, _mode_sequence(modes, 1)[0], modes)
+            mode = _mode_sequence(modes, 1)[0]
+            candidate = cid in drawable and (mode if mode in modes else modes[0]) == "cv"
+            allowed = {cid} if candidate and traceable_written % 2 == 0 else set()
+            traceable_written += candidate
+            item = _new_item(n, spec, [cid], comp_map, mode, modes, {}, allowed)
         item["students_in_need"] = need[cid]
         items.append(item)
     for it in items:

@@ -32,7 +32,9 @@ type AppState = {
   subject: string
   setSubject: (s: string) => void
   cycle: Cycle
-  setCycle: (c: Cycle) => void
+  /** Choisit le filtre de cycle ; false si le filtre effectif ne peut pas devenir `c`
+   *  (un seul cycle enseigné, ou `c` hors des cycles enseignés). */
+  setCycle: (c: Cycle) => boolean
   /** true si l'élément (classe, sujet, lot…) appartient au cycle filtré */
   matches: (grade?: string | null) => boolean
   teaching: Teaching
@@ -48,7 +50,7 @@ type AppState = {
 }
 
 const Ctx = createContext<AppState>({
-  subject: 'math', setSubject: () => {}, cycle: 'all', setCycle: () => {}, matches: () => true,
+  subject: 'math', setSubject: () => {}, cycle: 'all', setCycle: () => false, matches: () => true,
   teaching: NO_TEACHING, setTeaching: () => {}, catalog: ALL_CATALOG, setCatalog: () => {},
   school: null, setSchool: () => {}, schools: [], setSchools: () => {}, activeJobs: [],
 })
@@ -84,7 +86,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const setCycle = useCallback((c: Cycle) => {
     setChosenCycle(c)
     localStorage.setItem('mathprint_cycle', c)
-  }, [])
+    // même règle que `cycle` ci-dessus
+    return cycles.length === 1 ? cycles[0] === c : c === 'all' || cycles.includes(c)
+  }, [cycles])
 
   const setCatalog = useCallback((changes: Partial<CatalogFilter>) => {
     setCatalogRaw((current) => {

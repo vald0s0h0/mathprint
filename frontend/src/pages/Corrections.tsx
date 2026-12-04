@@ -14,7 +14,7 @@ import {
   AlertTriangle, Archive, ChevronLeft, ChevronRight, Eye, Inbox, PencilLine, RefreshCw, ScanLine,
   Trash2, Upload,
 } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, authBlob } from '../api'
 import ActionsMenu from '../components/ActionsMenu'
@@ -326,26 +326,43 @@ function ConstructionReading({ reading, reason }: {
   )
 }
 
-// image du crop scanné de la zone de réponse : chargée via fetch + token puis
-// blob (une balise <img> n'envoie pas nos en-têtes d'auth), comme PdfFrame.
+// Image protégée (fetch + token puis blob : une balise <img> n'envoie pas nos
+// en-têtes d'auth). Une réponse arrivée après un changement d'adresse est
+// ignorée : en passant vite d'une réponse à l'autre, une image lente de la
+// précédente ne doit jamais remplacer celle de la courante.
+function useAuthImage(path: string): { url: string | null; failed: boolean } {
+  const [state, setState] = useState<{ path: string; url: string | null; failed: boolean }>(
+    { path, url: null, failed: false })
+  useEffect(() => {
+    let active = true
+    let created: string | null = null
+    setState({ path, url: null, failed: false })
+    authBlob(path)
+      .then((b) => {
+        if (!active) return
+        created = URL.createObjectURL(b)
+        setState({ path, url: created, failed: false })
+      })
+      .catch(() => { if (active) setState({ path, url: null, failed: true }) })
+    return () => {
+      active = false
+      if (created) URL.revokeObjectURL(created)
+    }
+  }, [path])
+  // rendu entre le changement d'adresse et l'effet : rien de l'ancienne image
+  return state.path === path ? state : { url: null, failed: false }
+}
+
+// image du crop scanné de la zone de réponse
 function ScanImage({ responseId, cellIndex, expectedOverlay = false, large = false }: {
   responseId: string; cellIndex?: number | null; expectedOverlay?: boolean; large?: boolean
 }) {
-  const [url, setUrl] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let revoke: string | null = null
-    setUrl(null); setFailed(false)
-    // en mode « cases », ne montrer QUE la case corrigée (pas tout le tableau).
-    const params = new URLSearchParams()
-    if (cellIndex != null) params.set('cell', String(cellIndex))
-    if (expectedOverlay) params.set('expected_overlay', 'true')
-    const q = params.size ? `?${params.toString()}` : ''
-    authBlob(`/api/scans/responses/${responseId}/scan${q}`)
-      .then((b) => { revoke = URL.createObjectURL(b); setUrl(revoke) })
-      .catch(() => setFailed(true))
-    return () => { if (revoke) URL.revokeObjectURL(revoke) }
-  }, [responseId, cellIndex, expectedOverlay])
+  // en mode « cases », ne montrer QUE la case corrigée (pas tout le tableau).
+  const params = new URLSearchParams()
+  if (cellIndex != null) params.set('cell', String(cellIndex))
+  if (expectedOverlay) params.set('expected_overlay', 'true')
+  const q = params.size ? `?${params.toString()}` : ''
+  const { url, failed } = useAuthImage(`/api/scans/responses/${responseId}/scan${q}`)
   if (failed) return (
     <Text size="xs" c="dimmed" p="sm">
       Zone non scannée (vide, ou lot sans scan) — rien à visualiser ici.
@@ -357,6 +374,28 @@ function ScanImage({ responseId, cellIndex, expectedOverlay = false, large = fal
       style={{ maxWidth: '100%', maxHeight: 260, objectFit: 'contain',
         ...(large ? { maxHeight: 430 } : {}),
         border: '1px solid var(--mp-border-subtle)', borderRadius: 4, background: '#fff' }} />
+  )
+}
+
+// réponse attendue au cadrage EXACT du crop de l'élève (zone entière ou case
+// seule) : la page imprimée de la copie, l'attendu écrit à la main en rouge
+// (routers.scans.response_expected). Repli sur le texte si l'image manque.
+function ExpectedImage({ responseId, cellIndex, fallback, below }: {
+  responseId: string; cellIndex?: number | null; fallback: ReactNode
+  /** complément sous l'image, seulement quand elle s'affiche (le repli dit déjà tout) */
+  below?: ReactNode
+}) {
+  const q = cellIndex != null ? `?cell=${cellIndex}` : ''
+  const { url, failed } = useAuthImage(`/api/scans/responses/${responseId}/expected${q}`)
+  if (failed) return <>{fallback}</>
+  if (!url) return <Text size="xs" c="dimmed" p="sm">Chargement de la réponse attendue…</Text>
+  return (
+    <>
+      <img src={url} alt="Réponse attendue"
+        style={{ maxWidth: '100%', maxHeight: 260, objectFit: 'contain',
+          border: '1px solid var(--mp-border-subtle)', borderRadius: 4, background: '#fff' }} />
+      {below}
+    </>
   )
 }
 
@@ -765,6 +804,15 @@ export default function Corrections() {
     }
   }
 
+  async function markPrinted(b: Batch, wave: number, value: boolean) {
+    try {
+      await api.patch(`/api/scans/batches/${b.id}`, { overlay_printed: value, wave })
+      refresh()
+    } catch (e) {
+      notifications.show({ color: 'red', message: (e as Error).message })
+    }
+  }
+
   async function setDistributed(b: Batch, value: boolean) {
     await api.patch(`/api/scans/batches/${b.id}`, { overlay_distributed: value })
     refresh()
@@ -820,6 +868,7 @@ export default function Corrections() {
       onRegenerate: () => regenerateOverlay(b),
       onRecalc: isMain ? () => finalize(b) : undefined,
       onReset: isMain ? () => setResetTarget(b) : undefined,
+      onPrinted: (v) => markPrinted(b, lot.wave, v),
       onDistributed: (v) => (isMain ? setDistributed(b, v) : setLateDistributed(b, lot.wave, v)),
       onChanged: refresh,
       onSlideshow: isMain ? () => setSlideshow(b.id) : undefined,
@@ -1278,10 +1327,21 @@ export default function Corrections() {
                   <Text size="xs" c="dimmed" fw={600} tt="uppercase" mb={4}>
                     Réponse attendue{curCell?.label ? <> — <Text span inherit tt="none"><MathText text={curCell.label} /></Text></> : null}
                   </Text>
-                  <Box fz="1.7rem" fw={700} style={{ lineHeight: 1.3 }}>
-                    <MathAnswer text={cur.mode === 'cells' ? curCell?.expected_display
-                      : curItem.expected_display} />
-                  </Box>
+                  {(() => {
+                    const text = cur.mode === 'cells' ? curCell?.expected_display : curItem.expected_display
+                    return (
+                      <ExpectedImage responseId={cur.respId}
+                        cellIndex={cur.mode === 'cells' ? cur.cellIndex : null}
+                        fallback={(
+                          <Box fz="1.7rem" fw={700} style={{ lineHeight: 1.3 }}>
+                            <MathAnswer text={text} />
+                          </Box>
+                        )}
+                        // une rédaction attendue peut dépasser les lignes imprimées : le texte entier dessous
+                        below={curItem.response_type === 'multiline_text' && text
+                          ? <Box fz="sm" mt={6}><MathAnswer text={text} /></Box> : null} />
+                    )
+                  })()}
                 </Card>
               </SimpleGrid>
               )}

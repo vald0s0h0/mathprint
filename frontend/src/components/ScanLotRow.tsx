@@ -4,7 +4,7 @@
 // la correction entière (titre, absents) reste dans l'en-tête de la carte.
 import { useState } from 'react'
 import { Badge, Button, Group, Loader, Menu, Text, Tooltip } from '@mantine/core'
-import { Archive, ArchiveRestore, CloudOff, Download, Eye, FileText, PenLine, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, CheckCheck, CloudOff, Download, Eye, FileText, PenLine, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
 import { notifications } from '@mantine/notifications'
 import { openFile } from '../api'
 import ActionsMenu from './ActionsMenu'
@@ -157,6 +157,9 @@ export type LotHandlers = {
   onRecalc?: () => void
   onReset?: () => void
   onDistributed: (value: boolean) => void
+  /** Overlay imprimé hors de l'application (true) : passe à l'étape « Distribué » ;
+   *  false annule une coche faite par erreur. */
+  onPrinted: (value: boolean) => void
   onChanged: () => void
   /** Diaporama de correction au tableau du sujet (lot principal seulement). */
   onSlideshow?: () => void
@@ -305,6 +308,14 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             {lot.overlayReady && (
               <Menu.Item leftSection={<Eye size={14} />} onClick={h.onPreview}>Aperçu</Menu.Item>
             )}
+            {printExpected && (
+              <Tooltip position="left" multiline maw={280} label="L’overlay a déjà été imprimé (autre imprimante, autre poste) : passer à la distribution">
+                <Menu.Item leftSection={<CheckCheck size={14} />} onClick={() => h.onPrinted(true)}
+                  data-testid="lot-overlay-printed">
+                  Overlay imprimé
+                </Menu.Item>
+              </Tooltip>
+            )}
             {ready && lot.overlayReady && !lot.stale && lot.printed && (
               <Menu.Item leftSection={<Printer size={14} />} onClick={() => setReprintOpen(true)}>
                 Imprimer l’overlay
@@ -341,6 +352,12 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             {ready && lot.distributed && (
               <Menu.Item leftSection={<Undo2 size={14} />} onClick={() => h.onDistributed(false)}>
                 Annuler la distribution
+              </Menu.Item>
+            )}
+            {distributable && (
+              <Menu.Item leftSection={<Undo2 size={14} />} onClick={() => h.onPrinted(false)}
+                data-testid="lot-overlay-unprinted">
+                Annuler « Overlay imprimé »
               </Menu.Item>
             )}
             {(ready || (lot.stage === 'review' && !llmBusy)) && h.onSlideshow && (

@@ -39,12 +39,14 @@ def login(body: LoginIn, db: Session = Depends(get_db), request: Request = None)
 def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     from ..models import TeacherProfile
     from ..services.education import teaching_scope
+    from ..services.teacher_assistant import available
     profile = db.query(TeacherProfile).filter_by(user_id=user.id).first()
     return {"id": user.id, "email": user.email, "display_name": user.display_name,
             "role": user.role, "teacher_profile_id": profile.id if profile else None,
             "service_mode": profile.service_mode if profile else None,
             "program_id": profile.program_id if profile else None,
             "subject_id": profile.subject_id if profile else None,
+            "teacher_assistant": available(user, profile),
             "teaching": teaching_scope(db, user), "edition": settings.edition}
 
 

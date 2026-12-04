@@ -162,14 +162,16 @@ def is_late(db: Session, assessment_id: str) -> bool:
     return bool(assessment and assessment.status == "finalized")
 
 
-def mark_wave_printed(db: Session, assessment_id: str, wave: int) -> None:
+def mark_wave_printed(db: Session, assessment_id: str, wave: int, printed: bool = True) -> None:
+    """Pose (ou retire, `printed=False` : coche manuelle annulée) l'état imprimé d'une
+    pile d'overlay, sur tous les lots de scan du sujet qui la portent."""
     if wave:
         for batch in db.query(ScanBatch).filter_by(assessment_id=assessment_id).all():
             if str(wave) in (batch.waves_json or {}):
-                set_wave_state(batch, wave, printed=True)
+                set_wave_state(batch, wave, printed=printed)
     else:
         (db.query(ScanBatch).filter(ScanBatch.assessment_id == assessment_id)
-         .update({ScanBatch.overlay_printed: True}, synchronize_session=False))
+         .update({ScanBatch.overlay_printed: printed}, synchronize_session=False))
 
 
 def note_refined(db: Session, batch: ScanBatch, copy: Copy) -> None:

@@ -516,3 +516,34 @@ def test_a_failed_subject_can_be_relaunched(client, db, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "queued" and r.json()["error_message"] is None
     assert c.post(f"/api/sujets/{sujet.id}/retry").status_code == 409
+
+
+def _drawing_comps(db, fw, n):
+    comps = [Competency(framework_id=fw.id, code=f"G1.{i}", short_id=f"G1.{i}",
+                        label=f"Construire le symétrique d'un triangle ({i})", order_index=10 + i,
+                        chapter_code="G1", chapter_name="Symétrie", domain_code="G", domain_name="Géométrie")
+             for i in range(n)]
+    db.add_all(comps)
+    db.commit()
+    return comps
+
+
+def test_flash_automatismes_are_never_traces(db):
+    _teacher, cls, fw, *_ = _seed(db)
+    comps = _drawing_comps(db, fw, 2)
+    plan = planner.build_plan(db, kind="flash", comps=[c.id for c in comps],
+                              settings={**catalog.defaults("flash"), "modes": ["cv"]},
+                              class_ids=[cls.id], user_id=None)
+    items = [it for v in plan for it in v["items"]]
+    assert items and all(it["source"] == "new" for it in items)
+    assert not any(it["response_type"] == "geo_construction" for it in items)
+
+
+def test_remediation_draws_one_new_card_out_of_two(db):
+    _teacher, cls, fw, *_ = _seed(db)
+    comps = _drawing_comps(db, fw, 4)
+    plan = planner.build_plan(db, kind="remediation", comps=[c.id for c in comps],
+                              settings={**catalog.defaults("remediation"), "modes": ["cv"]},
+                              class_ids=[cls.id], user_id=None)
+    types = [it["response_type"] for it in plan[0]["items"]]
+    assert len(types) == 4 and types.count("geo_construction") == 2

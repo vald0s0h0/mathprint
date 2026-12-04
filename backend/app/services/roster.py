@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..models import Assessment, CompetencyEvidence, Copy, SchoolClass, Student
@@ -110,7 +111,10 @@ def cancel_departure(db: Session, student: Student) -> None:
 def remove_entry(db: Session, student: Student) -> None:
     """Supprime un élève saisi par erreur. Refusé dès qu'il existe une copie ou une
     trace de suivi : il faut alors enregistrer un départ."""
-    if db.query(Copy.id).filter_by(student_id=student.id).first():
+    # L'élève a déjà été autorisé par l'appelant. Une copie ou une trace liée à
+    # une autre matière doit aussi protéger sa fiche, même hors du périmètre ORM.
+    copies = Copy.__table__
+    if db.execute(select(copies.c.student_id).where(copies.c.student_id == student.id).limit(1)).first():
         raise RosterError("Cet élève a déjà des copies : enregistrez plutôt son départ, "
                           "pour garder ses notes et ne pas décaler les sujets imprimés.")
     from ..models import (CompetencyStateHistory, GroupStudent, StudentCompetencyState,
@@ -118,8 +122,12 @@ def remove_entry(db: Session, student: Student) -> None:
     # tout ce que data_admin.delete_student effacerait avec l'élève
     for model in (CompetencyEvidence, StudentCompetencyState, CompetencyStateHistory,
                   StudentLevel, StudentReport, StudentLearningEvent):
-        if db.query(model).filter_by(student_id=student.id).first() is not None:
+        table = model.__table__
+        if db.execute(select(table.c.student_id).where(table.c.student_id == student.id).limit(1)).first():
             raise RosterError("Cet élève a déjà un suivi : enregistrez plutôt son départ.")
     from . import data_admin
-    db.query(GroupStudent).filter_by(student_id=student.id).delete(synchronize_session=False)
+    # requête de table, hors périmètre ORM : les groupes d'un autre professeur de la
+    # classe ne doivent pas garder une inscription vers un élève effacé
+    groups = GroupStudent.__table__
+    db.execute(delete(groups).where(groups.c.student_id == student.id))
     data_admin.delete_student(db, student)

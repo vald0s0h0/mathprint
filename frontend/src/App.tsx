@@ -19,6 +19,7 @@ import Subjects from './pages/Subjects'
 import Register from './pages/Register'
 import HeaderFilters from './components/HeaderFilters'
 import ScanProblemsModal from './components/ScanProblemsModal'
+import TeacherAssistant from './components/TeacherAssistant'
 import { useAppState, type Teaching } from './state/AppState'
 import { count } from './utils/plural'
 
@@ -94,6 +95,7 @@ export default function App() {
   const authed = !!getToken()
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null)
   const [role, setRole] = useState<string>('')
+  const [assistantAccount, setAssistantAccount] = useState<string | null>(null)
   const [edition, setEdition] = useState<string>('centre')
   const { activeJobs, setTeaching } = useAppState()
   const centre = edition !== 'autonome'
@@ -114,11 +116,13 @@ export default function App() {
 
   useEffect(() => {
     let active = true
-    if (!authed) { setRole(''); return }
+    if (!authed) { setRole(''); setAssistantAccount(null); return }
     // Relu à chaque onglet : une classe créée peut ajouter un cycle au filtre.
-    api.get<{ role: string; teaching: Teaching; service_mode: string | null; program_id: string | null; edition?: string }>('/api/auth/me').then((m) => {
+    api.get<{ id: string; role: string; teaching: Teaching; service_mode: string | null; program_id: string | null;
+      edition?: string; teacher_assistant: boolean }>('/api/auth/me').then((m) => {
       if (!active) return
       setRole(m.role); setTeaching(m.teaching); setEdition(m.edition || 'centre')
+      setAssistantAccount(m.teacher_assistant ? m.id : null)
       // Professeur autonome qui arrive : son premier geste est de dire ce qu'il enseigne.
       if (m.service_mode === 'autonomous' && !m.program_id && location.pathname === '/') navigate('/parametres', { replace: true })
     }).catch(() => {})
@@ -188,6 +192,7 @@ export default function App() {
                 </Menu.Dropdown>
               </Menu>
             )}
+            {assistantAccount && zone === 'user' && <TeacherAssistant key={assistantAccount} />}
             <ThemeToggle />
             <Tooltip label="Mes paramètres">
               <ActionIcon variant={location.pathname === '/parametres' ? 'light' : 'subtle'} color="gray"

@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     # Banque des sujets : un fichier par sujet. Si ce dossier est un dépôt git avec un
     # dépôt distant, chaque publication y est commitée puis poussée (décision 22).
     banque_dir: Path | None = None
+    # Figures TikZ compilées sur cette instance, hors de la réserve livrée avec le code
+    # (services.tikzfig). Vide : la réserve elle-même (le Mac). NAS : /data/tikz.
+    tikz_dir: Path | None = None
     claude_model: str = "claude-haiku-4-5-20251001"
     # Modèle vision DeepSeek, aujourd'hui lu par l'avis en ombre de l'OCR
     # (services.ocr_shadow) ; hérité de l'ancienne extraction Indigo (retirée le 04/12).
