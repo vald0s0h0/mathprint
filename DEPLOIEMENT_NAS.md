@@ -494,3 +494,34 @@ travailleur `services/correction_job.py` les corrige en fond, un devoir à la fo
 ligne du lot affiche « Correction par l'IA en cours » avec un indicateur. Le lot se
 finalise seul. Fenêtre d'usage épuisée : pause d'une heure (badge orange), puis reprise.
 Au redémarrage de l'API, ce qui attend encore est repris.
+
+---
+
+## 13. Banque des sujets dans git (dépôt privé `kironina-banque`)
+
+Les sujets publiés sur le NAS vivent dans `volumes/data/banque/sujets/<id>/` (source de
+vérité, ressemée au démarrage). Ce dossier est un clone du dépôt **privé**
+`vald0s0h0/kironina-banque` : chaque publication y est commitée (« Kiro & Nina »,
+sans nom de professeur ni consigne) puis poussée (`services/sujets/bank.py`). Un échec
+reste dans `.a_pousser.json`, réessayé au démarrage et à chaque publication ; tant
+qu'elle n'est pas vide, `scripts/ship.sh` refuse de déployer.
+
+Le NAS n'écrit qu'avec une **clé de déploiement** limitée à ce dépôt : il ne peut pas
+pousser de code dans `mathprint`. La clé vit dans `volumes/data/banque-git/` (hors de
+l'image, ne la partagez pas).
+
+**Mise en route** (déjà faite le 2026-12-04 ; à refaire seulement sur un NAS neuf) :
+
+1. Clé, dans le conteneur :
+   `sudo docker exec mathprint-api-1 sh -c 'mkdir -p /data/banque-git && ssh-keygen -t ed25519 -N "" -C kironina-nas-banque -f /data/banque-git/id_ed25519 && ssh-keyscan github.com > /data/banque-git/known_hosts'`
+2. Sur GitHub, dépôt `kironina-banque` → Settings → Deploy keys : coller
+   `/data/banque-git/id_ed25519.pub`, cocher **Allow write access**.
+3. Brancher le dossier (il garde les sujets déjà présents) :
+   ```
+   sudo docker exec mathprint-api-1 sh -c 'cd /data/banque && git init -q -b main \
+     && git config core.sshCommand "ssh -i /data/banque-git/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/data/banque-git/known_hosts" \
+     && git remote add origin git@github.com:vald0s0h0/kironina-banque.git \
+     && git fetch -q origin && git reset -q origin/main && git branch -u origin/main'
+   ```
+4. Vérifier : `sudo docker exec mathprint-api-1 git -C /data/banque push --dry-run` (« Everything
+   up-to-date »), et Paramètres → Pédagogie affiche « Banque git : oui · 0 à pousser ».

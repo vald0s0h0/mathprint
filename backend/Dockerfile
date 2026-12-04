@@ -3,7 +3,9 @@ WORKDIR /app
 # pg_dump : « Sauvegarder maintenant » (routers/system.py) l'appelle sur la base
 # Postgres du NAS ; sans lui toute sauvegarde échouait (« No such file or
 # directory: 'pg_dump' »). Le client Debian (17 sous trixie) lit un serveur 16.
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client curl ca-certificates git \
+# git + openssh-client : la banque des sujets (/data/banque) pousse dans son dépôt
+# privé avec une clé de déploiement (services/sujets/bank.py, DEPLOIEMENT_NAS.md §13).
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client curl ca-certificates git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 # Codex en ligne de commande (abonnement ChatGPT) : la correction, les appréciations
 # et l'assistant Sujets tournent sur le NAS (services.cli_llm). La connexion
