@@ -206,17 +206,6 @@ def _unbold_labels(text: str) -> str:
 _LEADING_NUM = re.compile(r"^\s*(\d{1,3})\s*[.)]?\s+")
 
 
-def strip_leading_number(text: str, number) -> str:
-    """Retire le NUMÉRO d'exercice du manuel resté en tête d'énoncé (« 13 Range
-    les nombres… » -> « Range les nombres… »). Ne retire QUE ce numéro précis
-    (`number`), jamais un nombre qui ferait partie de la phrase."""
-    if not text or not number:
-        return text
-    m = _LEADING_NUM.match(text)
-    if m and m.group(1) == str(number).strip():
-        return text[m.end():]
-    return text
-
 # Réparation des marqueurs de case mal formés. Le marqueur canonique est
 # « {{blank}} », en texte, hors de toute formule ; mais un LLM le mange parfois
 # (case perdue) et écrit la case comme le mot « blank » — souvent GLISSÉ dans

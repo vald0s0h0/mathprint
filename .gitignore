@@ -43,9 +43,6 @@ env
 # Logs
 *.log
 
-# copie des prompts embarquée dans l'image au build (CI) — jamais commitée :
-# la source éditable reste `prompts/` à la racine du dépôt.
-backend/app/data/prompts/
 
 # Sorties locales (PDF générés, caches matplotlib) — jamais versionnées
 /output/
@@ -53,3 +50,7 @@ backend/app/data/prompts/
 
 # Documents de l'entreprise : dans ~/KiroNina (dépôt séparé), jamais ici.
 /entreprise/
+
+# Dossier de travail (planches, prérendus, propositions) : archivé hors du dépôt
+# dans ~/Archives/MathPrint-work (audit 2026-12-04, décision 11)
+work/

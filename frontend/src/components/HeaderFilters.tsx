@@ -81,6 +81,6 @@ export default function HeaderFilters() {
     || pathname === '/admin/utilisateurs' || pathname === '/atelier/imprimantes'
     || pathname === '/atelier/calibration') return null
   if (pathname === '/atelier' || pathname === '/admin/etablissements') return <SchoolFilter />
-  if (pathname === '/exercices') return <CatalogFilter />
+  if (pathname === '/admin/exercices') return <CatalogFilter />
   return <TeachingFilter />
 }

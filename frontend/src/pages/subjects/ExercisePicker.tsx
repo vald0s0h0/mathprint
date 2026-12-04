@@ -254,7 +254,7 @@ export default function ExercisePicker({ pool, problems, metrics, guidesOn, page
           </Group>
           {!summary.fits && (
             <Alert color="red" p={6} icon={<AlertTriangle size={14} />}>
-              <Text size="xs">Ces cartes ne tiennent plus dans {pages === 1 ? 'la page' : `les ${pages} pages`} : retirez-en une, ou ajoutez une page à l'étape « Sujet ».</Text>
+              <Text size="xs">Ces cartes ne tiennent plus dans {pages === 1 ? 'la page' : `les ${pages} pages`} : retirez-en une, ou ajoutez une page à l’étape « Sujet ».</Text>
             </Alert>
           )}
           {emptyPages.length > 0 && (

@@ -130,8 +130,8 @@ def test_filters_narrow_the_report_and_an_empty_db_does_not_crash(world):
     assert A.build_report(world.db, zone_class="text_line")["volume"]["total"] == 0
     assert A.build_report(world.db, mode="shadow")["volume"]["total"] == 0
     assert A.build_report(world.db, mode="cascade")["volume"]["total"] == 20
-    from datetime import datetime, timedelta
-    assert A.build_report(world.db, since=datetime.utcnow() + timedelta(days=1))["auto_errors"]["count"] == 0
+    from datetime import datetime, timedelta, timezone
+    assert A.build_report(world.db, since=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))["auto_errors"]["count"] == 0
     # base vide à part (SQLite mémoire) : sur PostgreSQL, `make_engine()` viderait les tables que la session
     # de la fixture tient encore ouvertes (verrou)
     from sqlalchemy import create_engine

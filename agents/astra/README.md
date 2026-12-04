@@ -74,7 +74,7 @@ sont sous droits :
   - `exercise_gen._validate_exercise` (le validateur partagé, avec
     `require_correction=False`) ;
   - `indigo_check.verify` (bornes, distracteurs, `check` SymPy) ;
-  - les normaliseurs de `indigo_multipass` ;
+  - les normaliseurs de `indigo_check` (ex-`indigo_multipass`, retiré le 04/12) ;
   - `scoring.with_qcm_bareme` (barème codé).
 - **Guides** : `statement.GUIDE_TOKEN` (`{{aide}}`), rendus par `pdfgen` et par l'aperçu
   web.

@@ -5,6 +5,7 @@ import { notifications } from '@mantine/notifications'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import SettingsSection from './SettingsSection'
+import { plural } from '../utils/plural'
 
 type Status = {
   engines: { engine: string; label: string; cli: string; model: string; installed: boolean; paused_until: string | null }[]
@@ -27,7 +28,7 @@ export default function SujetsAdminSection() {
   }
   return (
     <SettingsSection title="Assistant de création de sujets"
-      description="Nouvel assistant : sujets écrits par l'IA en ligne de commande, banque commune. Désactivé, l'ancien assistant reste en place."
+      description="Nouvel assistant : sujets écrits par l’IA en ligne de commande, banque commune. Désactivé, l’ancien assistant reste en place."
       action={<Switch checked={enabled} onChange={(e) => toggle(e.currentTarget.checked)} aria-label="Nouvel assistant" />}>
       {status && <Stack gap="xs">
         <Table fz="sm">
@@ -35,12 +36,12 @@ export default function SujetsAdminSection() {
           <Table.Tbody>{status.engines.map((e) => (
             <Table.Tr key={e.engine}><Table.Td>{e.label}</Table.Td><Table.Td>{e.cli}</Table.Td><Table.Td>{e.model}</Table.Td>
               <Table.Td>{!e.installed ? <Badge color="gray">non installé</Badge>
-                : e.paused_until ? <Badge color="orange">en pause jusqu'à {new Date(e.paused_until).toLocaleTimeString('fr-FR')}</Badge>
+                : e.paused_until ? <Badge color="orange">en pause jusqu’à {new Date(e.paused_until).toLocaleTimeString('fr-FR')}</Badge>
                 : <Badge color="green">prêt</Badge>}</Table.Td></Table.Tr>
           ))}</Table.Tbody>
         </Table>
         <Group gap="lg">
-          <Text size="sm">File : <b>{status.queue.length}</b> sujet(s)</Text>
+          <Text size="sm">File : <b>{status.queue.length}</b> {plural(status.queue.length, 'sujet(s)')}</Text>
           <Text size="sm">Plafond : <b>{status.weekly_cap}</b> sujets écrits par professeur et par semaine</Text>
           <Text size="sm">Banque git : <b>{status.git ? `oui · ${status.pending_push.length} à pousser` : 'non (publiée au commit du centre)'}</b></Text>
         </Group>

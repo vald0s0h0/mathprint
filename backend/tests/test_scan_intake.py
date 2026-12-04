@@ -267,11 +267,11 @@ def test_sandbox_same_file_reuploadable_after_correction_deleted(mock_db, tmp_pa
     assert sum(r["pages_added"] for r in out1["results"]) == 1
     batch = db.query(ScanBatch).filter_by(assessment_id=a.id).first()
 
-    # le pipeline enregistre la page (dédup page_id = page_already_registered)
+    # le pipeline enregistre la page (dédup par page_id)
     from app.models import ScannedPage
     db.add(ScannedPage(batch_id=batch.id, source_index=0, page_id=pages[1], status="registered"))
     db.commit()
-    assert scan_intake.page_already_registered(db, pages[1])
+    assert db.query(ScannedPage).filter_by(page_id=pages[1]).count() == 1
 
     # redéposer le même fichier tel quel : rejeté en doublon (pages enregistrées)
     out_dup = sandbox.ingest_files(db, [("copie.jpg", ".jpg", b"same-bytes")], "u")
@@ -281,7 +281,7 @@ def test_sandbox_same_file_reuploadable_after_correction_deleted(mock_db, tmp_pa
     # le prof supprime la correction (erreur) puis redépose LE MÊME fichier
     data_admin.delete_scan_batch(db, batch)
     db.commit()
-    assert not scan_intake.page_already_registered(db, pages[1])
+    assert db.query(ScannedPage).filter_by(page_id=pages[1]).count() == 0
 
     out2 = sandbox.ingest_files(db, [("copie.jpg", ".jpg", b"same-bytes")], "u")
     assert sum(r["pages_added"] for r in out2["results"]) == 1, \

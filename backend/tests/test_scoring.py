@@ -3,12 +3,10 @@
 Deux niveaux :
   - les règles pures (arrondis, repli, règle de trois) — sans base, ni manuel,
     ni réseau ;
-  - la chaîne complète création -> sujet -> correction -> finalisation, qui est
+  - la chaîne complète banque -> sujet -> correction -> finalisation, qui est
     la vraie exigence : « le barème est utilisé dans tout le process, jusqu'à
-    la correction finale ». Elle tourne en mock (aucune clé API) mais a besoin
-    du VRAI manuel 5.pdf, la création Gemini étant ancrée dans ses pages (même
-    contrat que tests/test_gemini_gen.py) — d'où le skip local, et pas global :
-    les règles pures doivent rester exécutables sans manuel.
+    la correction finale ». Elle tourne en mock (aucune clé API), sur une banque
+    semée par le validateur partagé (_seed_bank).
 """
 import sys
 from pathlib import Path
@@ -23,18 +21,17 @@ from app.config import settings
 from app.db import Base
 from app.models import (
     Assessment, Competency, CompetencyFramework, Copy, CopyItem, CopyItemResult,
-    CopyResult, GradingDecision, SchoolClass, ScanBatch, Student, StudentResponse,
+    CopyResult, GeneratedExercise, GradingDecision, SchoolClass, ScanBatch, Student,
+    StudentResponse,
 )
-from app.services import exercise_gen, gemini_gen, pipeline, scoring
+from app.services import exercise_gen, pipeline, scoring
 
-MANUAL_PATH = Path(__file__).resolve().parents[1] / "app" / "data" / "manuals" / "5.pdf"
-needs_manual = pytest.mark.skipif(not MANUAL_PATH.exists(), reason="manuel 5.pdf absent")
+BANK_LEVEL = 2
 
 
 @pytest.fixture
 def db_session(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(settings, "sesamaths_manuals", {"5e": str(MANUAL_PATH)})
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
@@ -197,7 +194,7 @@ def test_points_are_printed_the_french_way():
     assert scoring.format_points(13.5) == "13,5"
 
 
-# ================================================================ prompt & création
+# ================================================================ banque
 
 def _seed_domain(db, domain_code="A") -> Competency:
     fw = CompetencyFramework(grade_level="5e", name="Test 5e")
@@ -219,37 +216,98 @@ def _seed_domain(db, domain_code="A") -> Competency:
     return comps[0]
 
 
-@needs_manual
-def test_prompt_asks_for_a_reflection_bareme_not_a_difficulty(db_session):
-    """Le cœur de la demande côté prompt : le modèle doit noter la RÉFLEXION et
-    la complexité, surtout pas le niveau de l'élève — un élève de niveau 1 à 4 fournit
-    plus d'effort sur un exercice facile qu'un bon élève sur un exercice moyen."""
+def _mock_exercises(competency_code: str, batch: int, count: int = 5) -> list[dict]:
+    """Lot d'exercices au contrat app (cf. exercise_gen._validate_exercise) : 3 QCM,
+    1 réponse écrite, 1 problème rédigé. Repris de l'ancien mock Gemini (retiré le
+    04/12) : seedé par compétence ET par numéro de lot, deux lots diffèrent.
+
+    "bareme_points" est renseigné comme le ferait le vrai modèle (§ barème) :
+    sans lui, le mode mock ne passerait que par le repli
+    de services.scoring et la chaîne de notation ne serait jamais exercée.
+
+    Les énoncés sont MIS EN LIGNES comme le vrai modèle (§ services/statement) :
+    un énoncé à liste pour le QCM, une phrase à trous pour la réponse écrite,
+    des sous-questions a./b. pour le problème. Des énoncés d'un seul tenant
+    laisseraient le saut de ligne, la pastille de sous-question et le corps
+    agrandi des phrases à trous hors de toute chaîne testée en mock."""
+    import random
+    rng = random.Random(f"{competency_code}-{batch}")
+    exercises: list[dict] = []
+    for i in range(max(1, count)):
+        a, b = rng.randint(2, 99), rng.randint(2, 99)
+        if i < 3:  # 3 QCM
+            good = a + b
+            choices = [f"${good}$", f"${good + 10}$", f"${good - 1}$", f"${a * b}$"]
+            rng.shuffle(choices)
+            exercises.append({
+                "kind": "application",
+                "bareme_points": 0.5,   # 4 cases à 0,125 : trancher chacune est immédiat
+                "statement": (f"Lina pose l'addition suivante :\n- premier terme : ${a}$\n"
+                              f"- second terme : ${b}$\nCoche le résultat de ${a} + {b}$."),
+                "correction": f"${a} + {b} = {good}$ (on additionne les unités puis les dizaines).",
+                "response_type": "qcm_single",
+                "choices": choices,
+                "answer": {"type": "choice", "correct": [choices.index(f"${good}$")]}})
+        elif i == 3:  # 1 réponse écrite, en phrase à trous
+            exercises.append({
+                "kind": "application",
+                "bareme_points": 1,     # une multiplication à poser, méthode à choisir
+                "statement": (f"Un carton contient ${b}$ billes.\n"
+                              f"${a}$ cartons contiennent {{{{blank}}}} billes."),
+                "correction": f"${a} \\times {b} = {a * b}$.",
+                "response_type": "short_text",
+                "answer": {"type": "integer", "value": a * b}})
+        else:  # 1 problème rédigé, en sous-questions
+            price, qty = rng.randint(2, 9), rng.randint(3, 8)
+            total = price * qty
+            exercises.append({
+                "kind": "probleme",
+                "bareme_points": 3,     # deux étapes + une soustraction à rédiger
+                "statement": (f"Pour repeindre sa chambre, Sacha achète {qty} pots de "
+                              f"peinture à ${price}\\ \\text{{€}}$ l'unité.\n"
+                              "Il paie avec un billet de $50\\ \\text{€}$.\n"
+                              "a. Calcule le prix total des pots.\n"
+                              "b. Combien lui rend-on ? Détaille ton raisonnement."),
+                "correction": (f"Prix total : ${qty} \\times {price} = {total}\\ \\text{{€}}$, "
+                               f"puis $50 - {total} = {50 - total}\\ \\text{{€}}$ rendus."),
+                "response_type": "multiline_text",
+                "answer": {"type": "rubric", "lines": 6, "steps": [
+                    {"description": "Calcul du prix total",
+                     "expected_text": f"${qty} \\times {price} = {total}$", "points": 1},
+                    {"description": "Calcul de la monnaie rendue",
+                     "expected_text": f"$50 - {total} = {50 - total}$", "points": 1}]}})
+    return exercises
+
+
+def _seed_bank(db, competency: Competency, batches: int = 3) -> list[GeneratedExercise]:
+    """Banque d'une compétence, passée par le validateur partagé comme toute carte."""
+    norms: set[str] = set()
+    rows = []
+    for batch in range(batches):
+        for raw in _mock_exercises(competency.code, batch):
+            valid = exercise_gen._validate_exercise(raw, competency, db, norms)
+            if valid is None:
+                continue
+            row = GeneratedExercise(
+                competency_id=competency.id, difficulty_level=BANK_LEVEL, variant=len(rows) + 1,
+                statement=valid["statement"], correction=valid["correction"],
+                response_type=valid["response_type"], expected_json=valid["expected"],
+                grading_json=valid["grading"], status="active", source="test",
+                kind=valid.get("kind", "application"))
+            db.add(row)
+            rows.append(row)
+    db.commit()
+    return rows
+
+
+def test_every_bank_exercise_carries_a_half_point_bareme(db_session):
     comp = _seed_domain(db_session)
-    prompt = gemini_gen._system_prompt(db_session, comp, "5e", 5, "(title) 1 Calcule.")
-
-    assert "bareme_points" in prompt
-    assert "TEMPS DE RÉFLEXION" in prompt
-    assert "multiple de 0,125" in prompt
-    # la consigne « ne dépend pas du niveau de l'élève » est explicite, et
-    # l'exemple qui la motive présent
-    assert "ne dépend JAMAIS du niveau de l'élève" in prompt
-    assert "élève de niveau 1 à 4" in prompt
-    # la COMPLEXITÉ est l'autre moitié de l'échelle, et le problème rapporte plus
-    assert "COMPLEXITÉ" in prompt and "PROBLÈME" in prompt
-    # la difficulté reste, elle, non demandée : les deux grandeurs ne doivent
-    # pas se confondre dans le prompt
-    assert "AUCUN niveau de difficulté" in prompt
-
-
-@needs_manual
-def test_every_created_exercise_carries_a_half_point_bareme(db_session):
-    comp = _seed_domain(db_session)
-    rows = gemini_gen.ensure_bank(db_session, comp, level=gemini_gen.GENERATED_LEVEL)
+    rows = _seed_bank(db_session, comp)
 
     assert rows
     for r in rows:
         bareme = r.grading_json.get("bareme_points")
-        assert bareme is not None, "exercice créé sans barème"
+        assert bareme is not None, "exercice en banque sans barème"
         assert scoring.BAREME_MIN <= bareme <= scoring.BAREME_MAX
         assert (bareme * 8) % 1 == 0
         # l'échelle interne du moteur est intacte à côté
@@ -357,8 +415,10 @@ def _seed_control(db, note_base: int = 20, n_students: int = 2) -> Assessment:
                        llm_pseudonym=f"E{cls.id[:8]}-{i}", active=True))
     a = Assessment(class_id=cls.id, type="control", title="Contrôle barème",
                    pages_target=1, personalization_mode="common", note_base=note_base)
+    for c in comps:
+        _seed_bank(db, c)
     a.blueprint_json = {"competency_ids": [c.id for c in comps],
-                        "exercise_source": "gemini"}
+                        "exercise_source": exercise_gen.BANK_SOURCE}
     db.add(a)
     db.commit()
     return a
@@ -393,7 +453,6 @@ def _run_to_finalized(db, assessment: Assessment) -> ScanBatch:
     return batch
 
 
-@needs_manual
 def test_finalization_stores_note_and_per_exercise_results_for_each_student(db_session):
     """L'exigence « enregistrer dans la DB les résultats des exercices + notes
     + appréciations de chaque sujet » : après finalisation, le suivi d'un élève
@@ -425,7 +484,6 @@ def test_finalization_stores_note_and_per_exercise_results_for_each_student(db_s
             assert i.competency_id                # rattaché à une compétence (suivi)
 
 
-@needs_manual
 def test_finalization_records_the_history_the_selection_engine_reads(db_session):
     """L'autre moitié du suivi : POUR CHAQUE exercice, lequel c'était, à quel
     dérivé, ce que l'élève a répondu et quel jour.
@@ -453,7 +511,6 @@ def test_finalization_records_the_history_the_selection_engine_reads(db_session)
     assert any(i.answer_text for i in items)
 
 
-@needs_manual
 def test_the_note_follows_the_base_chosen_at_creation(db_session):
     """La règle de trois, sur une copie RÉELLE corrigée de bout en bout : la
     même copie vaut la même PART du sujet, seule la base choisie par le
@@ -483,7 +540,6 @@ def test_the_note_follows_the_base_chosen_at_creation(db_session):
     assert notes[10] == pytest.approx(notes[5] * 2)
 
 
-@needs_manual
 def test_a_training_subject_is_scored_but_note_is_only_for_tracking(db_session):
     a = _seed_control(db_session, n_students=1)
     a.type = "training"
@@ -497,7 +553,6 @@ def test_a_training_subject_is_scored_but_note_is_only_for_tracking(db_session):
     assert result.note is not None and result.note_raw is not None
 
 
-@needs_manual
 def test_finalizing_twice_recomputes_instead_of_piling_up(db_session):
     a = _seed_control(db_session, n_students=1)
     batch = _run_to_finalized(db_session, a)
@@ -512,7 +567,6 @@ def test_finalizing_twice_recomputes_instead_of_piling_up(db_session):
     assert items == n_items
 
 
-@needs_manual
 def test_a_cancelled_question_leaves_the_bareme_of_the_subject(db_session):
     """« Annuler la question » (max_score remis à 0) : l'exercice ne doit peser
     ni au numérateur ni au dénominateur — sinon l'élève est noté sur un exercice
@@ -540,7 +594,6 @@ def test_a_cancelled_question_leaves_the_bareme_of_the_subject(db_session):
     assert old.max_score > 0          # la décision d'origine reste (append-only)
 
 
-@needs_manual
 def test_overlay_prints_the_stored_note_on_the_chosen_base(db_session):
     """La note imprimée est CELLE STOCKÉE à la finalisation : deux formules
     pour une même note finiraient par diverger."""

@@ -847,3 +847,17 @@ Les tests doivent passer à chaque étape. Le tout reste derrière l'interrupteu
 - **Figures** : l'assistant demande des cartes sans nouvelle figure.
 - **« Essayer comme un élève »** : il montre la réponse attendue et le message prévu sous la carte, pas encore la surimpression exacte de la correction.
 - **Retouches** : elles relancent le rendu de toutes les cartes du run, ce qui prend quelques secondes, pas « moins d'une seconde ».
+
+**Revue du 2026-12-04.**
+- Corrigé :
+  - le barème bouclait sans fin quand la base était trop petite pour le nombre de cartes (12 cartes sur 5) ;
+  - une situation (composite) pouvait remplir un petit emplacement et faire déborder la page ;
+  - une réécriture « Demander à l'IA » qui échouait, ou qu'un redémarrage interrompait, laissait la carte vide : la carte d'avant revient désormais ;
+  - à la reprise après une coupure, le comblement était ajouté une seconde fois au plan ;
+  - la validation publiait le sujet avant de vérifier les classes, et un sujet sans enseignement restait publié sans copie, puis n'était plus validable ;
+  - un sujet en échec ne pouvait plus être relancé : route `POST /api/sujets/{id}/retry` et bouton « Relancer la rédaction » ;
+  - la matière du sujet est celle que le professeur enseigne dans la classe, et non la première trouvée ;
+  - la colonne « Banque » de l'étape Contenu ne compte plus Indigo, que l'assistant n'utilise pas ;
+  - les dates de passation (décision 63) sont demandées à la validation et enregistrées ;
+  - un sujet prêt repris garde la forme de son plan (pages, modes, versions).
+- Interface : chaque étape tient dans la fenêtre, sans faire défiler la page. Seules les listes longues par nature (compétences, cartes de l'aperçu) défilent dans leur cadre. La barre des étapes passe dans l'en-tête, chaque type a son schéma de page, le plan a sa colonne « Ce que vous obtiendrez », et l'aperçu range les cartes en colonnes, comme sur la feuille imprimée. Les formats et les points sont écrits pour le professeur (« Tableau à remplir », « 2,5 »).

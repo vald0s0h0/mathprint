@@ -3,7 +3,7 @@
 import { Button, Card, FileButton, Group, Table, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { useEffect, useState } from 'react'
-import { api, getToken } from '../api'
+import { api, download } from '../api'
 
 type Calibration = {
   id: string; printer: string | null; scale_x: number; scale_y: number
@@ -19,17 +19,11 @@ export default function CalibrationPanel() {
   useEffect(refresh, [])
 
   async function downloadPage() {
-    const res = await fetch('/api/system/calibration/page', {
-      method: 'POST', headers: { Authorization: `Bearer ${getToken()}` },
-    })
-    if (!res.ok) {
-      notifications.show({ color: 'red', message: `Page test indisponible (${res.status})` })
-      return
+    try {
+      await download('/api/system/calibration/page', 'calibration_page.pdf', { method: 'POST' })
+    } catch (e) {
+      notifications.show({ color: 'red', message: `Page test indisponible (${(e as Error).message})` })
     }
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(await res.blob())
-    a.download = 'calibration_page.pdf'
-    a.click()
   }
 
   async function uploadScan(file: File | null) {
@@ -52,7 +46,7 @@ export default function CalibrationPanel() {
     <Card withBorder>
       <Text fw={600}>Assistant de calibration imprimante/scanner</Text>
       <Text size="sm" c="dimmed" mt="xs">
-        1. Télécharger la page test → 2. L'imprimer à 100 % → 3. La scanner →
+        1. Télécharger la page test → 2. L’imprimer à 100 % → 3. La scanner →
         4. Déposer le scan : offsets, échelle et rotation sont mesurés sur les 4 marqueurs.
       </Text>
       <Group mt="sm">

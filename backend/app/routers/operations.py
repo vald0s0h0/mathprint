@@ -12,10 +12,9 @@ from ..deps import current_user, require_role
 from ..models import (School, SchoolProgram, Country, Program, Subject, CurriculumPath,
     TeacherProfile, TeacherSchool, TeacherInvitation, User, SchoolClass, SchoolYear,
     ClassTeaching, TeachingGroup, GroupStudent, Student, Assessment, Copy, ScanBatch,
-    AuditLog, CompetencyFramework, now)
+    AuditLog, now)
 from ..services import handwritten
 from ..services.education import GRADES, GRADE_NAMES, framework_for, ensure_framework
-from ..services.security import new_pseudonym
 
 router = APIRouter(prefix="/api/operations", tags=["établissements"],
                    dependencies=[Depends(current_user)])

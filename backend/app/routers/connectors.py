@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..models import (Assessment, AuditLog, ConnectorPrintJob, PrintConnector,
-                      Printer, ScanBatch, User)
+                      Printer, User)
 from ..services import login_throttle
 from ..services import late_copies
 from ..services.print_connectors import expire_stale_queued_jobs

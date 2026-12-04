@@ -328,23 +328,6 @@ def unreadable_units(db: Session, item: CopyItem) -> int:
     return len((reading.raw_json or {}).get("unreadable") or []) if reading else 0
 
 
-def _unreadable_fact(db: Session, rows) -> str | None:
-    """« deux réponses illisibles, dans des cases à remplir », ou None."""
-    from . import lettres
-    count, places = 0, []
-    for item, _res in rows:
-        n = unreadable_units(db, item)
-        if n:
-            count += n
-            place = _PLACE_WORDS.get(_WRITING_PLACE.get(item.response_type, "case"))
-            if place and place not in places:
-                places.append(place)
-    if not count:
-        return None
-    what = "une réponse illisible" if count == 1 else f"{lettres.en_lettres(count)} réponses illisibles"
-    return f"{what}, non comptée{'s' if count > 1 else ''}, dans {' et '.join(places)}"
-
-
 def overlinked(db: Session, item: CopyItem) -> bool:
     """Exercice à relier où l'élève a relié un point à plus de points que la
     consigne ne le demande (décision du correcteur « matching_overlinked »)."""
@@ -357,16 +340,6 @@ def overlinked(db: Session, item: CopyItem) -> bool:
     decision = (db.query(GradingDecision).filter_by(response_id=resp.id)
                 .order_by(GradingDecision.created_at.desc()).first())
     return bool(decision and decision.reason_code == "matching_overlinked")
-
-
-def _overlinked_fact(db: Session, rows) -> str | None:
-    """« un point relié à plusieurs points au lieu d'un seul, sur deux exercices à relier »."""
-    from . import lettres
-    n = sum(1 for item, _res in rows if overlinked(db, item))
-    if not n:
-        return None
-    where = "un exercice à relier" if n == 1 else f"{lettres.en_lettres(n)} exercices à relier"
-    return f"un point relié à plusieurs points alors que la consigne n'en demandait qu'un, sur {where}"
 
 
 def _competency_name(db: Session, competency_id: str | None) -> str:
@@ -393,9 +366,9 @@ def _copy_rows(db: Session, copy: Copy):
 def detail_facts(db: Session, copy: Copy, assessment) -> dict:
     """La fiche d'une copie, telle que la lit le rédacteur. Aucun nom, aucune date
     absolue ; durées et compteurs en lettres."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    from ..models import CopyItemResult, StudentLearningEvent
+    from ..models import CopyItemResult
     from . import error_journal, lettres, need_groups, revenge, scoring
 
     subject = getattr(assessment, "subject_id", None) or "math"
@@ -635,20 +608,6 @@ def _profile(db: Session, copy: Copy, when) -> dict:
 _SPACED_DIGITS = re.compile(r"^(?:[A-Za-z](?:\s?[A-Za-z]){0,2}\s*=\s*)?(\d(?:\s\d)+)(\s*[a-zA-Z]{0,3})$")
 
 
-def _reading_hint(answer: str) -> str | None:
-    """« A F = 4 0 m » : chiffres séparés par la lecture. Deux lectures possibles."""
-    m = _SPACED_DIGITS.match(answer.strip())
-    if not m:
-        if re.fullmatch(r"\d[\d\s.,]*\d", answer.strip()) and " " in answer:
-            return re.sub(r"\s+", "", answer).replace(".", ",")      # « 2 . 6 » : 2,6
-        return None
-    digits = m.group(1).split()
-    joined = "".join(digits)
-    unit = m.group(2).strip()
-    comma = f"{digits[0]},{''.join(digits[1:])}"
-    return f"{joined} {unit} ou {comma} {unit}".replace("  ", " ").strip()
-
-
 REASONED_TYPES = ("multiline_text",)
 # « aucune démarche visible » : vrai, mais hors sujet pour une case de réponse seule
 _NO_STEPS = re.compile(r"[;,.]?\s*(?:et\s+)?(?:aucune|pas de|sans)\s+(?:démarche|calcul|raisonnement)"
@@ -885,10 +844,6 @@ def _avoided(rows, subject: str, committed: set) -> list[str]:
 
 
 
-def _public(entry: dict) -> dict:
-    return {k: v for k, v in entry.items() if not k.startswith("_")}
-
-
 def _successes(rows, profil: dict) -> str | None:
     """« sept exercices sur huit réussis », ou une réussite partielle pour un élève
     en difficulté (« la moitié des points sur un exercice »)."""
@@ -918,7 +873,6 @@ def class_facts(db: Session, assessment, copies: list[Copy]) -> dict:
     """La fiche de la classe : fréquences seulement, aucun nom."""
     from collections import Counter
 
-    from ..models import CopyItemResult
     from . import error_journal, lettres, need_groups
 
     subject = getattr(assessment, "subject_id", None) or "math"

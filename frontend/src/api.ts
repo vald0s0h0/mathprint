@@ -17,12 +17,18 @@ export const ZONE_HEADER = 'X-KN-Zone'
 
 export function zoneOf(pathname: string): Zone {
   if (pathname === '/atelier' || pathname.startsWith('/atelier/')) return 'atelier'
-  if (pathname.startsWith('/admin/') || pathname === '/exercices') return 'admin'
+  if (pathname.startsWith('/admin/')) return 'admin'
   return 'user'
 }
 
 export function currentZone(): Zone {
   return zoneOf(window.location.pathname)
+}
+
+/** En-têtes de toute requête authentifiée : jeton et zone de l'interface. */
+export function authHeaders(): Record<string, string> {
+  const token = getToken()
+  return { ...(token ? { Authorization: `Bearer ${token}` } : {}), [ZONE_HEADER]: currentZone() }
 }
 
 export class ApiError extends Error {
@@ -33,18 +39,16 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {}
+/** `fetch` authentifié, seule porte vers l'API : jeton et zone posés, session expirée
+ *  renvoyée à la connexion (401), jeton glissant renouvelé. Les en-têtes de l'appelant
+ *  complètent ceux-ci. */
+export async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken()
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  headers[ZONE_HEADER] = currentZone()
-  let payload: BodyInit | undefined
-  if (body instanceof FormData) payload = body
-  else if (body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    payload = JSON.stringify(body)
+  const headers = new Headers(init.headers)
+  for (const [name, value] of Object.entries(authHeaders())) {
+    if (!headers.has(name)) headers.set(name, value)
   }
-  const res = await fetch(url, { method, headers, body: payload })
+  const res = await fetch(url, { ...init, headers })
   if (res.status === 401) {
     setToken(null)
     window.location.href = '/login'
@@ -54,22 +58,43 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   // (déconnexion ou nouveau mot de passe pendant que la requête était en vol).
   const renewed = res.headers.get('X-Session-Token')
   if (renewed && getToken() === token) setToken(renewed)
-  if (!res.ok) {
-    let msg = ''
-    try {
-      const data = await res.json()
-      const detail = data?.detail
-      if (typeof detail === 'string') msg = detail
-      // 422 FastAPI : detail est une LISTE d'objets {loc, msg, type}
-      else if (Array.isArray(detail)) msg = detail.map((d) => d?.msg || JSON.stringify(d)).join(' ; ')
-      else if (detail != null) msg = JSON.stringify(detail)
-      else if (data != null && Object.keys(data).length) msg = JSON.stringify(data)
-    } catch { /* corps non-JSON : proxy, page HTML, ou vide */ }
-    // res.statusText est VIDE en HTTP/2 : sans repli, la notif s'affichait sans
-    // texte (« cadre vide »). On garantit toujours un message lisible.
-    if (!msg) msg = res.statusText || `Erreur ${res.status}`
-    throw new ApiError(res.status, msg)
+  return res
+}
+
+/** Erreur lisible d'une réponse en échec : le `detail` de FastAPI, sinon le statut. */
+async function apiError(res: Response): Promise<ApiError> {
+  let msg = ''
+  try {
+    const data = await res.json()
+    const detail = data?.detail
+    if (typeof detail === 'string') msg = detail
+    // 422 FastAPI : detail est une LISTE d'objets {loc, msg, type}
+    else if (Array.isArray(detail)) msg = detail.map((d) => d?.msg || JSON.stringify(d)).join(' ; ')
+    else if (detail != null) msg = JSON.stringify(detail)
+    else if (data != null && Object.keys(data).length) msg = JSON.stringify(data)
+  } catch { /* corps non-JSON : proxy, page HTML, ou vide */ }
+  // res.statusText est VIDE en HTTP/2 : sans repli, la notif s'affichait sans
+  // texte (« cadre vide »). On garantit toujours un message lisible.
+  return new ApiError(res.status, msg || res.statusText || `Erreur ${res.status}`)
+}
+
+/** Octets d'une route protégée (image, PDF) ; lève une ApiError lisible en cas d'échec. */
+export async function authBlob(url: string, init: RequestInit = {}): Promise<Blob> {
+  const res = await authFetch(url, init)
+  if (!res.ok) throw await apiError(res)
+  return res.blob()
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {}
+  let payload: BodyInit | undefined
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
   }
+  const res = await authFetch(url, { method, headers, body: payload })
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
@@ -77,19 +102,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 // <a href> ou window.open ne porte pas l'en-tête Authorization et se prend un
 // 401 (même raison que components/AuthImg) : on récupère les octets en fetch
 // authentifié, puis on déclenche l'enregistrement via une URL d'objet.
-export async function download(url: string, fallbackName: string): Promise<void> {
-  const token = getToken()
+export async function download(url: string, fallbackName: string, init: RequestInit = {}): Promise<void> {
   // `no-cache` : ces fichiers sont réécrits en place (bilan, overlay…) ; sans
   // revalidation, le navigateur ressert l'ancienne version depuis son cache.
-  const res = await fetch(url, {
-    cache: 'no-cache',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) {
-    let msg = ''
-    try { msg = (await res.json())?.detail || '' } catch { /* corps non-JSON */ }
-    throw new ApiError(res.status, msg || res.statusText || `Erreur ${res.status}`)
-  }
+  const res = await authFetch(url, { cache: 'no-cache', ...init })
+  if (!res.ok) throw await apiError(res)
   // le serveur nomme le fichier (Content-Disposition) ; on ne devine qu'à défaut
   const disposition = res.headers.get('Content-Disposition') || ''
   const match = /filename="?([^";]+)"?/.exec(disposition)
@@ -100,23 +117,17 @@ export async function download(url: string, fallbackName: string): Promise<void>
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(blobUrl)
+  // révoquée plus tard : une révocation immédiate peut annuler le téléchargement (Safari)
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
 }
 
 // Ouvre un fichier protégé (PDF) dans un nouvel onglet. L'onglet s'ouvre AVANT
 // le fetch, dans le geste de l'utilisateur, sinon le navigateur le bloque.
 export async function openFile(url: string): Promise<void> {
   const tab = window.open('', '_blank')
-  const token = getToken()
   try {
     // `no-cache` : même raison que download (fichier réécrit en place)
-    const res = await fetch(url, { cache: 'no-cache', headers: token ? { Authorization: `Bearer ${token}` } : {} })
-    if (!res.ok) {
-      let msg = ''
-      try { msg = (await res.json())?.detail || '' } catch { /* corps non-JSON */ }
-      throw new ApiError(res.status, msg || res.statusText || `Erreur ${res.status}`)
-    }
-    const blobUrl = URL.createObjectURL(await res.blob())
+    const blobUrl = URL.createObjectURL(await authBlob(url, { cache: 'no-cache' }))
     if (tab) tab.location.href = blobUrl
     else window.location.assign(blobUrl)
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)

@@ -699,6 +699,12 @@ class ScanBatch(Base):
     # Les champs overlay_* ci-dessus restent ceux de la première vague (0).
     overlay_wave: Mapped[int] = mapped_column(Integer, default=0)
     waves_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Archivage (services.batch_archive) : `touched_at` est la dernière manipulation du
+    # lot ou de son sujet, posée par l'écouteur `before_flush` de ce service ; un lot
+    # terminé (overlay distribué, vagues comprises) intouché depuis 14 jours est archivé
+    # seul. Un lot archivé quitte Corrections et le tableau de bord, sans rien effacer.
+    touched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=now)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

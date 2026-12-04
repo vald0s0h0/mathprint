@@ -1,7 +1,7 @@
 """Appel d'un LLM en ligne de commande, sur abonnement (plan forge2 §10.2).
 
-Sert la commande `vague` (scripts/vague.py) : Haiku ou Sonnet par `claude -p`, Luna ou
-Terra par `codex exec`. Même protocole que le lecteur Goldfish
+Sert la commande `vague` (scripts/vague.py, ou en fond sur le NAS : services.correction_job
+et appreciation_job) : Haiku ou Sonnet par `claude -p`, Luna, Terra ou Sol par `codex exec`. Même protocole que le lecteur Goldfish
 (agents/forge/goldfish.py), sans image : aucun outil, aucun serveur MCP, un
 dossier vide comme répertoire de travail, et les clés d'API retirées de
 l'environnement pour que l'appel passe bien par l'abonnement.
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..config import settings
 
-ENGINES = ("haiku", "sonnet", "luna", "terra")
+ENGINES = ("haiku", "sonnet", "luna", "terra", "sol")
 CLAUDE_ENGINES = ("haiku", "sonnet")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _JSON_RE = re.compile(r"[\{\[]", re.DOTALL)
@@ -151,13 +151,22 @@ def _ask_claude(model: str, system: str, text: str, effort: str = "", timeout: i
     raise CliError("claude n'a rendu aucun résultat (version trop ancienne ?)")
 
 
-def _ask_codex(model: str, system: str, text: str, timeout: int | None = None):
+# effort de réflexion de codex (model_reasoning_effort) : il ne connaît pas « max »
+_CODEX_EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
+
+
+def _ask_codex(model: str, system: str, text: str, timeout: int | None = None, effort: str = ""):
     binary = codex_binary()
     if not binary:
         raise CliError("`codex` introuvable.", stop=True)
     with tempfile.TemporaryDirectory() as empty:
         cmd = [binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
-               "-C", empty, "--model", model, "--", "-"]
+               "-C", empty, "--model", model]
+        if effort:
+            if effort not in _CODEX_EFFORT:
+                raise CliError(f"effort inconnu : {effort} ({', '.join(EFFORTS)})", stop=True)
+            cmd += ["-c", f"model_reasoning_effort={_CODEX_EFFORT[effort]}"]
+        cmd += ["--", "-"]
         proc = _run(cmd, f"{system}\n\n{text}", empty, timeout)
     if proc.returncode != 0:
         raise _failed("codex", proc)
@@ -197,7 +206,7 @@ def ask_cli(cli: str, model: str, system: str, text: str, *, effort: str = "",
     if cli == "claude":
         return _ask_claude(model, system, text, effort, timeout)
     if cli == "codex":
-        return _ask_codex(model, system, text, timeout)
+        return _ask_codex(model, system, text, timeout, effort)
     if cli == "gemini":
         return _ask_gemini(model, system, text, timeout)
     raise CliError(f"ligne de commande inconnue : {cli}", stop=True)
@@ -205,8 +214,8 @@ def ask_cli(cli: str, model: str, system: str, text: str, *, effort: str = "",
 
 def ask(engine: str, system: str, text: str, *, effort: str = ""):
     """Un appel neuf et court, sans outil. Rend le JSON reçu (non validé).
-    `effort` : niveau de réflexion de `claude -p` (ignoré par codex)."""
+    `effort` : niveau de réflexion (`--effort` de claude, model_reasoning_effort de codex)."""
     cli, model = engine_cli(engine)
     if cli == "claude":
         return _ask_claude(model, system, text, effort)
-    return _ask_codex(model, system, text)
+    return _ask_codex(model, system, text, effort=effort)

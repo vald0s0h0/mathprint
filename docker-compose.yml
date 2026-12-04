@@ -33,13 +33,6 @@ services:
       interval: 10s
       retries: 5
 
-  queue:
-    image: redis:7-alpine
-    restart: unless-stopped
-    # file rapide et verrous temporaires ; aucune donnée métier unique (§11.1)
-    volumes:
-      - ./volumes/redis:/data
-
   api:
     image: ghcr.io/vald0s0h0/mathprint-api:${MATHPRINT_VERSION:-latest}
     depends_on:
@@ -47,13 +40,25 @@ services:
         condition: service_healthy
     environment:
       MATHPRINT_DATABASE_URL: postgresql+psycopg2://mathprint:${DB_PASSWORD}@db/mathprint
-      MATHPRINT_MOCK_MODE: ${MOCK_MODE:-true}
       # Édition de l'instance : le NAS (app.kironina.com) sert les profs
       # autonomes seulement ; le centre (établissements, Atelier) tourne sur le
       # Mac avec MATHPRINT_EDITION=centre. Un seul code pour les deux.
       MATHPRINT_EDITION: ${MATHPRINT_EDITION:-autonome}
       # jeton du worker OCR (Mac) ; vide = API /api/ocr-worker fermée (503)
       MATHPRINT_OCR_WORKER_TOKEN: ${MATHPRINT_OCR_WORKER_TOKEN:-}
+      # IA en ligne de commande sur le NAS (codex, abonnement ChatGPT ; connexion
+      # dans volumes/data/codex, cf. DEPLOIEMENT_NAS.md « IA sur le NAS »).
+      # Correction des copies et appréciations en fond, assistant Sujets.
+      MATHPRINT_VAGUE_LOCALE: ${MATHPRINT_VAGUE_LOCALE:-false}
+      MATHPRINT_CORRECTION_ENGINE: ${MATHPRINT_CORRECTION_ENGINE:-terra}
+      MATHPRINT_APPRECIATION_ENGINE: ${MATHPRINT_APPRECIATION_ENGINE:-terra}
+      MATHPRINT_APPRECIATION_SECOURS_ENGINE: ${MATHPRINT_APPRECIATION_SECOURS_ENGINE:-sol}
+      MATHPRINT_IA_ORDRE: ${MATHPRINT_IA_ORDRE:-sol}
+      MATHPRINT_VAGUE_MODEL_TERRA: ${MATHPRINT_VAGUE_MODEL_TERRA:-gpt-6.1-terra}
+      MATHPRINT_VAGUE_MODEL_SOL: ${MATHPRINT_VAGUE_MODEL_SOL:-gpt-6.1-sol}
+      MATHPRINT_IA_MODEL_SOL: ${MATHPRINT_IA_MODEL_SOL:-gpt-6.1-sol}
+      # pas d'API manuscrite sur le NAS : appréciations imprimées en police rouge
+      MATHPRINT_HANDWRITING_ENGINE: ${MATHPRINT_HANDWRITING_ENGINE:-police}
       # SECRET_KEY/HMAC_KEY : générés automatiquement au 1er démarrage et
       # persistés dans /data/runtime_secrets.env (services/bootstrap.py) —
       # rien à fournir ici. Le tout premier compte se crée depuis l'écran de

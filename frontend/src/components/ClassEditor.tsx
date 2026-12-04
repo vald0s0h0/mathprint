@@ -66,7 +66,7 @@ export default function ClassEditor({ opened, onClose, onSaved, schoolId, editin
   return <Modal opened={opened} onClose={onClose} title={editing ? 'Modifier la classe' : 'Nouvelle classe'} size="lg">
     <Stack>
       {needsChoice && <Alert>Choisissez d’abord votre programme et votre matière dans Paramètres.</Alert>}
-      {!autonomous && me && schools.length === 0 && <Alert>Aucun établissement affecté. L’équipe Kironina doit d’abord rattacher votre fiche à un établissement.</Alert>}
+      {!autonomous && me && schools.length === 0 && <Alert>Aucun établissement affecté. L’équipe Kiro & Nina doit d’abord rattacher votre fiche à un établissement.</Alert>}
       {!autonomous && <Select label="Établissement" data={options(schools)} value={school || null} searchable disabled={!!editing}
         onChange={v => { setSchool(v || ''); setTeacher(null); const s = schools.find(x => x.id === v); setProgram(s?.program_ids[0] || 'fr'); setSeries(null) }} />}
       <Group grow><TextInput label="Classe" placeholder="Ex. 3A" value={name} onChange={e => setName(e.currentTarget.value)} />

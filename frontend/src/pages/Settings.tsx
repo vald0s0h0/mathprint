@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { api, getToken } from '../api'
+import { api, download } from '../api'
 import CalibrationPanel from '../components/CalibrationPanel'
 import MailIntakeSettings from '../components/MailIntakeSettings'
 import OcrEngineSettings from '../components/OcrEngineSettings'
@@ -26,6 +26,7 @@ import ShortcutsSettings from '../components/ShortcutsSettings'
 import SettingsSection from '../components/SettingsSection'
 import SujetsAdminSection from '../components/SujetsAdminSection'
 import TemplateEditor from '../components/TemplateEditor'
+import { count } from '../utils/plural'
 
 type Me = {
   id: string; email: string; display_name: string; role: string
@@ -68,7 +69,7 @@ type SystemStatus = {
   last_backup: string | null
   indigo?: { published: number; in_bank: number; source: string; generated_at: string }
 }
-type LogEntry = { ts: string; method: string; path: string; error: string; traceback: string }
+type LogEntry = { ref?: string; ts: string; method: string; path: string; error: string; traceback: string }
 
 export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal' | 'admin' }) {
   const adminPage = scope === 'admin'
@@ -157,16 +158,11 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
 
   // scan original tel que reçu (copieur, mail, bac à sable), conservé 30 jours
   async function downloadScanOriginal(f: ScanOriginal) {
-    const res = await fetch(`/api/data/scan-originals/${encodeURIComponent(f.name)}`,
-      { headers: { Authorization: `Bearer ${getToken()}` } })
-    if (!res.ok) {
+    try {
+      await download(`/api/data/scan-originals/${encodeURIComponent(f.name)}`, f.filename)
+    } catch {
       notifications.show({ color: 'red', message: 'Scan introuvable (purgé après 30 jours ?)' })
-      return
     }
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(await res.blob())
-    a.download = f.filename
-    a.click()
   }
 
   function loadClassDetail(classId: string) {
@@ -183,7 +179,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
     setPurgingOrphans(true)
     try {
       const r = await api.post<{ deleted: number }>('/api/data/orphans/purge')
-      notifications.show({ color: 'green', message: `${r.deleted} ligne(s) orpheline(s) supprimée(s)` })
+      notifications.show({ color: 'green', message: `${count(r.deleted, 'ligne(s) orpheline(s) supprimée(s)')}` })
       setOrphansPurgeOpen(false)
       refreshData()
     } catch (e) {
@@ -201,8 +197,8 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
         '/api/content/bank/purge')
       notifications.show({
         color: 'green',
-        message: `Banque purgée : ${r.exercises_deleted} exercice(s) supprimé(s), `
-          + `${r.extractions_reset} extraction(s) réinitialisée(s) — la prochaine `
+        message: `Banque purgée : ${count(r.exercises_deleted, 'exercice(s) supprimé(s)')}, `
+          + `${count(r.extractions_reset, 'extraction(s) réinitialisée(s)')} — la prochaine `
           + 'génération repart de zéro.',
       })
       setPurgeConfirmOpen(false)
@@ -367,7 +363,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
     <Stack>
       <div>
         <Title order={2}>{adminPage ? 'Paramètres admin' : 'Mes paramètres'}</Title>
-        {adminPage && <Text size="sm" c="dimmed">Services, pédagogie, documents et maintenance de l'instance.</Text>}
+        {adminPage && <Text size="sm" c="dimmed">Services, pédagogie, documents et maintenance de l’instance.</Text>}
       </div>
       <Tabs value={tab} keepMounted={false} orientation={adminPage ? 'vertical' : 'horizontal'}
         variant={adminPage ? 'pills' : 'default'}
@@ -436,22 +432,16 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
               et jamais renvoyées intégralement.
             </Text>
             <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-              {(['mathpix', 'deepseek-flash', 'deepseek-pro', 'anthropic', 'mistral', 'gemini'] as const).map((p) => {
+              {(['mathpix', 'deepseek-flash', 'deepseek-pro', 'anthropic'] as const).map((p) => {
                 const row = providers.find((x) => x.provider === p)
                 const labels: Record<string, string> = {
                   'deepseek-flash': 'DeepSeek Flash',
                   'deepseek-pro': 'DeepSeek Pro',
-                  mistral: 'Mistral OCR',
                   anthropic: 'Anthropic',
                   mathpix: 'Mathpix',
-                  gemini: 'Gemini',
-                }
-                const usage: Record<string, string> = {
-                  mistral: 'Extraction Sésamaths',
-                  gemini: "Création d'exercices",
                 }
                 return (
-                  <SettingsSection key={p} title={labels[p] ?? p} description={usage[p]}
+                  <SettingsSection key={p} title={labels[p] ?? p}
                     badge={row?.active && row.secret_preview
                       ? <Badge variant="light" color="green">configuré {row.secret_preview}</Badge>
                       : <Badge variant="light" color="gray"
@@ -501,7 +491,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
             </SettingsSection>
             <OcrEngineSettings system={system} onSaved={refresh} />
             <SettingsSection title="Correction DeepSeek"
-              description="Une réponse corrigée par le LLM n'est envoyée dans l'assistant de correction manuelle que si sa confiance est strictement inférieure à ce seuil. La valeur par défaut est 90 %.">
+              description="Une réponse corrigée par le LLM n’est envoyée dans l’assistant de correction manuelle que si sa confiance est strictement inférieure à ce seuil. La valeur par défaut est 90 %.">
               <Group align="flex-end">
                 <NumberInput label="Seuil de confiance LLM" suffix=" %" min={1} max={100}
                   step={1} w={210} value={llmThresholdPct}
@@ -537,7 +527,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
               <Table verticalSpacing="xs" withRowBorders>
                 <Table.Tbody>
                   <Table.Tr>
-                    <Table.Td>Seuil de courbe d'oubli (probabilité de rappel)</Table.Td>
+                    <Table.Td>Seuil de courbe d’oubli (probabilité de rappel)</Table.Td>
                     <Table.Td ta="right" fw={600}>{system.forgetting_threshold?.value ?? 0.8}</Table.Td>
                   </Table.Tr>
                   <Table.Tr>
@@ -628,7 +618,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
         {adminPage && isAdmin && <Tabs.Panel value="journaux" {...pp}>
           <Stack>
             <SettingsSection title="Journal des erreurs serveur"
-              description="Les 50 dernières erreurs 500 avec leur trace complète — pour diagnostiquer un bug (ex. « Valider la correction »). Reproduis l'erreur, puis actualise."
+              description="Les 50 dernières erreurs 500 avec leur trace complète — pour diagnostiquer un bug (ex. « Valider la correction »). Reproduis l’erreur, puis actualise."
               action={<Group gap="xs">
                 <Button size="xs" variant="light" leftSection={<RefreshCw size={14} />}
                   loading={logsLoading} onClick={refreshLogs}>Actualiser</Button>
@@ -644,6 +634,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                 <Group gap="xs" mb={4} wrap="nowrap">
                   <Badge color="red" variant="light">{l.method}</Badge>
                   <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>{l.path}</Text>
+                  {l.ref && <Badge color="gray" variant="outline">réf. {l.ref}</Badge>}
                   <Text size="xs" c="dimmed" ml="auto" style={{ flexShrink: 0 }}>
                     {new Date(l.ts).toLocaleString('fr-FR')}
                   </Text>
@@ -666,7 +657,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
             <Alert color="red" variant="light" icon={<AlertTriangle size={16} />}>
               Suppression définitive et irréversible — aucune corbeille. Supprimer une classe
               ou un sujet emporte tout ce qui en dépend (élèves, copies, corrections, scans,
-              overlays, PDF/images sur le disque) : aucune donnée orpheline n'est laissée.
+              overlays, PDF/images sur le disque) : aucune donnée orpheline n’est laissée.
             </Alert>
 
             {overview && (
@@ -691,7 +682,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
             )}
 
             <SettingsSection title="Scans originaux"
-              description="Chaque fichier déposé (bac à sable, dépôt ciblé, mail) est conservé tel quel pendant 30 jours, même si sa correction est supprimée — puis effacé automatiquement : ce sont des copies d'élèves.">
+              description="Chaque fichier déposé (bac à sable, dépôt ciblé, mail) est conservé tel quel pendant 30 jours, même si sa correction est supprimée — puis effacé automatiquement : ce sont des copies d’élèves.">
               {scanOriginals.length === 0 ? (
                 <Text size="sm" c="dimmed">Aucun scan conservé.</Text>
               ) : (
@@ -737,8 +728,8 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
               </div>
             </SettingsSection>
 
-            <SettingsSection title="Banque d'exercices" tone="danger"
-              description="Supprime TOUS les exercices de la banque (quelle que soit leur source) ainsi que l'état d'extraction Sésamaths déjà en cache — pour repartir d'une banque vide et propre si des exercices étranges ou répétés s'y sont accumulés. La prochaine génération réextrait tout depuis le manuel."
+            <SettingsSection title="Banque d’exercices" tone="danger"
+              description="Supprime TOUS les exercices de la banque (quelle que soit leur source) ainsi que l’état d’extraction Sésamaths déjà en cache — pour repartir d’une banque vide et propre si des exercices étranges ou répétés s’y sont accumulés. La prochaine génération réextrait tout depuis le manuel."
               action={<Button color="red" variant="outline" size="xs" leftSection={<Trash2 size={14} />}
                 onClick={() => setPurgeConfirmOpen(true)}>
                 Purger toute la banque
@@ -761,7 +752,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                         <Badge size="xs" variant="light">{c.grade_level}</Badge>
                         {c.archived && <Badge size="xs" color="gray">archivée</Badge>}
                         <Text size="xs" c="dimmed">
-                          {c.students} élève(s) · {c.assessments} sujet(s) · {c.corrections} correction(s)
+                          {count(c.students, 'élève(s)')} · {count(c.assessments, 'sujet(s)')} · {count(c.corrections, 'correction(s)')}
                         </Text>
                       </Group>
                     </Accordion.Control>
@@ -771,7 +762,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                           leftSection={<Trash2 size={13} />}
                           onClick={() => setConfirmTarget({
                             kind: 'classes', id: c.id,
-                            label: `la classe « ${c.name} » (${c.students} élève(s), ${c.assessments} sujet(s), et toutes leurs corrections)`,
+                            label: `la classe « ${c.name} » (${count(c.students, 'élève(s)')}, ${count(c.assessments, 'sujet(s)')}, et toutes leurs corrections)`,
                           })}>
                           Supprimer la classe entière
                         </Button>
@@ -785,14 +776,14 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                                 {d.students.map((s) => (
                                   <Table.Tr key={s.id}>
                                     <Table.Td>{s.name}</Table.Td>
-                                    <Table.Td w={70}>{s.copy_count} copie(s)</Table.Td>
+                                    <Table.Td w={70}>{count(s.copy_count, 'copie(s)')}</Table.Td>
                                     <Table.Td w={80}>{s.active
                                       ? <Badge size="xs" color="green" variant="light">actif</Badge>
                                       : <Badge size="xs" color="gray" variant="light">inactif</Badge>}</Table.Td>
                                     <Table.Td w={36}>
                                       <ActionIcon color="red" variant="subtle" onClick={() => setConfirmTarget({
                                         kind: 'students', id: s.id,
-                                        label: `l'élève « ${s.name} » (${s.copy_count} copie(s))`,
+                                        label: `l’élève « ${s.name} » (${count(s.copy_count, 'copie(s)')})`,
                                       })}><Trash2 size={14} /></ActionIcon>
                                     </Table.Td>
                                   </Table.Tr>
@@ -809,11 +800,11 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                                   <Table.Tr key={a.id}>
                                     <Table.Td>{a.title}</Table.Td>
                                     <Table.Td w={90}><Badge size="xs" variant="light">{a.status}</Badge></Table.Td>
-                                    <Table.Td w={130}>{a.copy_count} copie(s) · {a.scan_batch_count} corr.</Table.Td>
+                                    <Table.Td w={130}>{count(a.copy_count, 'copie(s)')} · {a.scan_batch_count} corr.</Table.Td>
                                     <Table.Td w={36}>
                                       <ActionIcon color="red" variant="subtle" onClick={() => setConfirmTarget({
                                         kind: 'assessments', id: a.id,
-                                        label: `le sujet « ${a.title} » (${a.copy_count} copie(s), ${a.scan_batch_count} correction(s), scans et overlays)`,
+                                        label: `le sujet « ${a.title} » (${count(a.copy_count, 'copie(s)')}, ${count(a.scan_batch_count, 'correction(s)')}, scans et overlays)`,
                                       })}><Trash2 size={14} /></ActionIcon>
                                     </Table.Td>
                                   </Table.Tr>
@@ -830,11 +821,11 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
                                   <Table.Tr key={b.id}>
                                     <Table.Td>{b.assessment_title}</Table.Td>
                                     <Table.Td w={90}><Badge size="xs" variant="light">{b.status}</Badge></Table.Td>
-                                    <Table.Td w={80}>{b.page_count} page(s)</Table.Td>
+                                    <Table.Td w={80}>{count(b.page_count, 'page(s)')}</Table.Td>
                                     <Table.Td w={36}>
                                       <ActionIcon color="red" variant="subtle" onClick={() => setConfirmTarget({
                                         kind: 'corrections', id: b.id,
-                                        label: `la correction du sujet « ${b.assessment_title} » (${b.page_count} page(s) scannée(s) : scans, images recadrées, notes et copies corrigées)`,
+                                        label: `la correction du sujet « ${b.assessment_title} » (${count(b.page_count, 'page(s) scannée(s)')} : scans, images recadrées, notes et copies corrigées)`,
                                       })}><Trash2 size={14} /></ActionIcon>
                                     </Table.Td>
                                   </Table.Tr>
@@ -863,7 +854,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
             <Checkbox checked={purgeTracking}
               onChange={(e) => setPurgeTracking(e.currentTarget.checked)}
               label="Supprimer aussi les données de suivi des élèves issues de cette correction"
-              description="Preuves de compétence, courbe d'oubli, niveaux calculés et appréciations : les élèves reviennent à leur suivi d'avant cette correction." />
+              description="Preuves de compétence, courbe d’oubli, niveaux calculés et appréciations : les élèves reviennent à leur suivi d’avant cette correction." />
           )}
           {confirmTarget?.kind === 'students' && (
             <Alert color="orange" p="xs">
@@ -885,7 +876,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
         <Stack>
           <Text size="sm">
             Supprimer définitivement TOUS les exercices de la banque (toutes sources) et
-            réinitialiser l'état d'extraction Sésamaths ?
+            réinitialiser l’état d’extraction Sésamaths ?
           </Text>
           <Text size="xs" c="dimmed">
             Cette action est irréversible. La prochaine génération réextrait tout depuis le
@@ -906,7 +897,7 @@ export default function SettingsPage({ scope = 'personal' }: { scope?: 'personal
             (et les fichiers orphelins sur le disque) ?
           </Text>
           <Text size="xs" c="dimmed">
-            N'affecte que des restes incohérents — jamais une donnée encore rattachée à une
+            N’affecte que des restes incohérents — jamais une donnée encore rattachée à une
             classe, un élève ou un sujet existant.
           </Text>
           <Group justify="flex-end">

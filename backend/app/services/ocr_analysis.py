@@ -10,12 +10,12 @@ sont utiles (apport marginal sur l'échantillon complet), quels réglages ajuste
 et ce que coûte Mathpix.
 """
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import Copy, CopyItem, OcrCrop, OcrDecision, OcrEngineRead, OcrJob, ResponseZone, ScanBatch
+from ..models import CopyItem, OcrCrop, OcrDecision, OcrEngineRead, OcrJob, ResponseZone, ScanBatch
 from . import ocr_fusion as fusion
 from . import runtime_settings as rs
 
@@ -123,14 +123,6 @@ def _reasons(db, f, limit=25) -> list:
          .select_from(OcrDecision).join(OcrCrop, OcrCrop.id == OcrDecision.crop_id).where(*f)
          .group_by(OcrDecision.decision, OcrDecision.reason).order_by(func.count().desc()).limit(limit))
     return [{"decision": d, "reason": r, "count": n} for d, r, n in db.execute(q)]
-
-
-def _percentile(db, base_where, col, p) -> float | None:
-    n = db.execute(select(func.count(col)).where(*base_where, col.isnot(None))).scalar() or 0
-    if not n:
-        return None
-    off = min(n - 1, max(0, math.ceil(p * n) - 1))
-    return db.execute(select(col).where(*base_where, col.isnot(None)).order_by(col).limit(1).offset(off)).scalar()
 
 
 def _engines(db, f) -> dict:
@@ -272,7 +264,7 @@ def _shadow(db, since, zone_class) -> dict:
 
 def _pending_batches(db, timeout_hours) -> dict:
     rows = db.execute(select(ScanBatch.id, ScanBatch.created_at).where(ScanBatch.status == "ocr_local_pending")).all()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     ages = [(now - (r[1].replace(tzinfo=None) if r[1] else now)).total_seconds() / 3600 for r in rows]
     return {"waiting": len(rows), "oldest_hours": round(max(ages), 1) if ages else 0.0,
             "over_timeout": sum(1 for a in ages if a >= timeout_hours), "timeout_hours": timeout_hours}

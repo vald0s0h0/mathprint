@@ -65,15 +65,24 @@ paquet. Bilan final : paquets traités, réponses renvoyées au professeur, paqu
 | `haiku` (défaut) | `claude -p` (ou `CLAUDE_BIN`) | `VAGUE_MODEL_HAIKU` = `haiku` |
 | `terra` | `codex exec` (ou `CODEX_BIN`) | `VAGUE_MODEL_TERRA` = `gpt-6.1-terra` |
 | `luna` | `codex exec` | `VAGUE_MODEL_LUNA` : **à renseigner** |
+| `sol` | `codex exec` | `VAGUE_MODEL_SOL` = `gpt-6.1-sol` |
 
 Les appels se font sans outil, depuis un dossier vide, clés d'API retirées de
 l'environnement. `MATHPRINT_CORRECTION_MODE=api` rétablit l'ancien chemin DeepSeek /
 Claude par API (désactivé par défaut).
 
-## Relever la file du NAS
+## Sur le NAS : correction en fond (depuis le 2026-12-04)
 
-Le NAS n'a pas de moteur : ses réponses restent « en attente » jusqu'à ce que le Mac les
-relève.
+Avec `MATHPRINT_VAGUE_LOCALE=true`, le NAS corrige lui-même avec `codex` (Terra) :
+`services/correction_job.py` relève les réponses `llm_queued` de chaque lot dès la fin
+de sa notation, puis toutes les 10 minutes ; les appréciations demandées sont rédigées
+aussitôt (Terra). Mise en route : DEPLOIEMENT_NAS.md §12. La relève depuis le Mac
+ci-dessous ne sert plus que si cette variable est fausse.
+
+## Relever la file du NAS (ancien mode)
+
+Sans `MATHPRINT_VAGUE_LOCALE`, le NAS n'a pas de moteur : ses réponses restent « en
+attente » jusqu'à ce que le Mac les relève.
 
 ```
 backend/.venv/bin/python backend/scripts/vague.py tout --nas --essai   # d'abord : liste seulement

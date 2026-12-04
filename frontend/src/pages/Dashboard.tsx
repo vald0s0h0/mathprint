@@ -20,8 +20,9 @@ import {
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
+import { usePolling } from '../utils/usePolling'
 import PdfPreviewModal from '../components/PdfPreview'
-import RefineCorrectionModal from '../components/RefineCorrectionModal'
+import { RefineCorrectionModal } from '../components/lazyModals'
 import { type LateJob, LateConflictButton, lateJobNames } from '../components/LateJobs'
 import PrintButton from '../components/PrintButton'
 import { MacStatusButton, macStateOf, type OcrLocal } from '../components/ScanLotRow'
@@ -38,7 +39,6 @@ type DashClass = {
 }
 type Dash = {
   pending_reviews: number
-  classes: DashClass[]
   assessments_draft: number
   system: { version: string }
 }
@@ -131,7 +131,7 @@ function timeAgo(s: string): string {
   const d = parseDate(s)
   const sec = (Date.now() - d.getTime()) / 1000
   if (Number.isNaN(sec)) return ''
-  if (sec < 60) return "à l'instant"
+  if (sec < 60) return "à l’instant"
   if (sec < 3600) return `il y a ${Math.floor(sec / 60)} min`
   if (sec < 86400) return `il y a ${Math.floor(sec / 3600)} h`
   const days = Math.floor(sec / 86400)
@@ -351,7 +351,7 @@ function Delta({ value }: { value: number | null }) {
   const color = rounded > 0 ? 'green' : rounded < 0 ? 'red' : 'gray'
   const Icon = rounded > 0 ? ArrowUpRight : rounded < 0 ? ArrowDownRight : Minus
   return (
-    <Tooltip label="Écart avec l'évaluation précédente">
+    <Tooltip label="Écart avec l’évaluation précédente">
       <Group gap={2} wrap="nowrap" c={color}>
         <Icon size={14} />
         <Text size="xs" fw={600} c={color}>
@@ -422,19 +422,21 @@ export default function Dashboard() {
 
   // état « vivant » (à faire, activité) rafraîchi en continu ; un poll qui
   // échoue ne vide jamais ce qui est déjà affiché
-  const loadLive = useCallback(() => {
+  const loadLive = useCallback(() => Promise.all([
     api.get<Dash>('/api/dashboard')
       .then((d) => { setDash(d); setDashFailed(false) })
-      .catch(() => setDashFailed(true))
-    api.get<Assessment[]>('/api/assessments').then(setAssessments).catch(() => {})
-    api.get<Batch[]>('/api/scans/batches').then(setBatches).catch(() => {})
-  }, [])
+      .catch(() => setDashFailed(true)),
+    api.get<Assessment[]>('/api/assessments').then(setAssessments).catch(() => {}),
+    api.get<Batch[]>('/api/scans/batches').then(setBatches).catch(() => {}),
+  ]), [])
+  usePolling(loadLive, 10000)
 
-  useEffect(() => {
-    loadLive()
-    const t = setInterval(loadLive, 10000)
-    return () => clearInterval(t)
-  }, [loadLive])
+  // maîtrise et rappels par classe : ne bougent qu'après une correction, d'où une route
+  // à part, relue toutes les 5 minutes, au retour sur l'onglet et après chaque correction
+  const [dashClasses, setDashClasses] = useState<DashClass[] | null>(null)
+  const loadClasses = useCallback(() =>
+    api.get<DashClass[]>('/api/dashboard/classes').then(setDashClasses).catch(() => {}), [])
+  usePolling(loadClasses, 5 * 60_000)
 
   useEffect(() => {
     api.get<Costs>('/api/costs').then(setCosts).catch(() => {})
@@ -447,8 +449,9 @@ export default function Dashboard() {
   // carnets de notes et maîtrise par compétence : rechargés seulement quand
   // les classes changent ou qu'une nouvelle correction est consolidée
   const finalizedCount = assessments.filter((a) => a.status === 'finalized').length
-  const classKey = dash ? dash.classes.map((c) => c.id).join(',') : ''
-  const gradeKey = dash ? [...new Set(dash.classes.map((c) => c.grade_level))].sort().join(',') : ''
+  useEffect(() => { if (finalizedCount) void loadClasses() }, [finalizedCount, loadClasses])
+  const classKey = dashClasses ? dashClasses.map((c) => c.id).join(',') : ''
+  const gradeKey = dashClasses ? [...new Set(dashClasses.map((c) => c.grade_level))].sort().join(',') : ''
 
   useEffect(() => {
     if (!classKey) return
@@ -475,9 +478,9 @@ export default function Dashboard() {
   // ---------------------------------------------------------- dérivés
 
   const classes = useMemo(
-    () => (dash?.classes ?? []).filter((c) => matches(c.grade_level))
+    () => (dashClasses ?? []).filter((c) => matches(c.grade_level))
       .sort((a, b) => a.grade_level.localeCompare(b.grade_level) || a.name.localeCompare(b.name)),
-    [dash, matches],
+    [dashClasses, matches],
   )
   const visibleAssessments = useMemo(
     () => assessments.filter((a) => matches(a.grade_level)), [assessments, matches])
@@ -625,7 +628,7 @@ export default function Dashboard() {
               <Button size="xs" variant="subtle" leftSection={<PencilLine size={14} />}
                 onClick={() => setRefine({ id: raw.id, wave: job.wave })}>Affiner</Button>
               <PrintButton assessmentId={raw.assessment_id} file="correction_overlay.pdf"
-                wave={job.wave} label="Imprimer l'overlay" />
+                wave={job.wave} label="Imprimer l’overlay" />
             </> })
         } else if (job.stage === 'distribute') {
           out.push({ key, tone: 'teal', weight: 6, icon: <Send size={18} />,
@@ -672,7 +675,7 @@ export default function Dashboard() {
               onClick={() => setRefine({ id: b.id, wave: raw.late_jobs?.length ? 0 : undefined })}>
               Affiner</Button>
             <PrintButton assessmentId={b.assessment_id} file="correction_overlay.pdf"
-              label="Imprimer l'overlay" />
+              label="Imprimer l’overlay" />
           </> })
       } else if (b.status === 'overlay_ready' && !b.overlay_distributed) {
         out.push({ key: `dist-${b.id}`, tone: 'teal', weight: 6, icon: <Send size={18} />,
@@ -823,12 +826,12 @@ export default function Dashboard() {
         <ActionTile primary icon={<Plus size={20} />} color="indigo" title="Créer un sujet"
           hint="Entraînement ou contrôle, pour une classe"
           onClick={() => navigate('/sujets?nouveau=1')} />
-        <ActionTile icon={<Library size={20} />} color="violet" title="Banque d'exercices"
+        <ActionTile icon={<Library size={20} />} color="violet" title="Banque d’exercices"
           hint="Parcourir les exercices par compétence" onClick={() => navigate('/banque')} />
         <ActionTile icon={<Printer size={20} />} color="blue" title="Imprimer"
           hint="Sujets prêts et copies corrigées" badge={printBadge}
           onClick={() => setPrintOpen(true)} />
-        <Tooltip label="Configurez d'abord la clé Mathpix (Paramètres → API)" disabled={scansReady}>
+        <Tooltip label="Configurez d’abord la clé Mathpix (Paramètres → API)" disabled={scansReady}>
           <div style={{ height: '100%' }}>
             <FileButton onChange={uploadScans} multiple disabled={!scansReady}
               accept="application/pdf,image/jpeg,image/png,image/heic,image/heif">
@@ -989,7 +992,7 @@ export default function Dashboard() {
                           <Group gap={8} mt={2} wrap="nowrap">
                             <Text size="xs" c="dimmed">{plural(c.students, 'élève')}</Text>
                             {c.due_competencies > 0 && (
-                              <Tooltip label="Compétences dont le souvenir passe sous le seuil d'oubli">
+                              <Tooltip label="Compétences dont le souvenir passe sous le seuil d’oubli">
                                 <Badge size="xs" color="orange" variant="light"
                                   leftSection={<AlertTriangle size={10} />}>
                                   {c.due_competencies} à revoir
@@ -1152,7 +1155,7 @@ export default function Dashboard() {
                         </Group>
                       </div>
                       <PrintButton assessmentId={batch.assessment_id} file="correction_overlay.pdf"
-                        wave={job.wave} label="Imprimer l'overlay" />
+                        wave={job.wave} label="Imprimer l’overlay" />
                     </Group>
                   </Paper>
                 ))}
@@ -1173,7 +1176,7 @@ export default function Dashboard() {
                           onClick={() => navigate('/corrections')}>Régénérer</Button>
                       ) : (
                         <PrintButton assessmentId={b.assessment_id} file="correction_overlay.pdf"
-                          label="Imprimer l'overlay" />
+                          label="Imprimer l’overlay" />
                       )}
                     </Group>
                   </Paper>

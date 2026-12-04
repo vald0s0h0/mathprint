@@ -10,6 +10,7 @@ import { Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, download } from '../api'
 import MathText from './MathText'
+import { count } from '../utils/plural'
 
 const showError = (e: unknown) => notifications.show({ color: 'orange', message: (e as Error).message })
 const pct = (v: number) => `${Math.round(v * 100)} %`
@@ -51,7 +52,7 @@ export function NeedGroupsModal({ assessmentId, onClose }: { assessmentId: strin
               : data.board.map((b, i) => (
                 <Group key={b.code} justify="space-between" wrap="nowrap" py={2}>
                   <Text size="sm">{i + 1}. {b.label}</Text>
-                  <Tooltip label="Élèves qui l'ont faite / élèves qui avaient l'occasion de la faire">
+                  <Tooltip label="Élèves qui l’ont faite / élèves qui avaient l’occasion de la faire">
                     <Badge variant="light" color="blue" style={{ flexShrink: 0 }}>
                       {b.students} / {b.occasions} élèves
                     </Badge>
@@ -70,7 +71,7 @@ export function NeedGroupsModal({ assessmentId, onClose }: { assessmentId: strin
                     <Badge size="xs" variant="light" color={g.kind === 'error' ? 'grape' : 'teal'}>
                       {g.kind === 'error' ? 'Erreur type' : 'Compétence fragile'}
                     </Badge>
-                    <Text size="xs" c="dimmed">{g.students.length} élève(s)</Text>
+                    <Text size="xs" c="dimmed">{count(g.students.length, 'élève(s)')}</Text>
                   </Group>
                   <Text fw={600} size="sm" mt={4}><MathText text={g.label} /></Text>
                   {g.detail && <Text size="xs" c="dimmed"><MathText text={g.detail} /></Text>}
@@ -151,8 +152,8 @@ export function ClassReadinessModal({ classId, subject, opened, onClose }: {
       {!data ? <Group justify="center" py="xl"><Loader size="sm" /></Group> : (
         <Stack gap="sm">
           <Text size="xs" c="dimmed">
-            Solide = maîtrise encore fraîche aujourd'hui. Une compétence jamais évaluée n'est pas un échec :
-            aucun devoir ne l'a encore portée. {data.weighted ? 'Parts pondérées par les heures des leçons.' : ''}
+            Solide = maîtrise encore fraîche aujourd’hui. Une compétence jamais évaluée n’est pas un échec :
+            aucun devoir ne l’a encore portée. {data.weighted ? 'Parts pondérées par les heures des leçons.' : ''}
           </Text>
           <SimpleGrid cols={3}>
             <Card withBorder padding="xs"><Text size="xs" c="dimmed">Compétences du niveau</Text><Text fw={700}>{data.total}</Text></Card>
@@ -165,7 +166,7 @@ export function ClassReadinessModal({ classId, subject, opened, onClose }: {
                 <Table.Tr>
                   <Table.Th>Élève</Table.Th><Table.Th w={180}>Répartition</Table.Th>
                   <Table.Th w={70} ta="right">Solide</Table.Th><Table.Th w={90} ta="right">Jamais év.</Table.Th>
-                  <Table.Th>À revoir d'abord</Table.Th>
+                  <Table.Th>À revoir d’abord</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -205,7 +206,7 @@ export function StudentReadinessPanel({ studentId, subject }: { studentId: strin
       </Group>
       <ShareBar solid={data.solid_share} review={data.review_share} never={data.never_share} />
       <Text size="xs" c="dimmed">
-        {pct(data.solid_share)} solide aujourd'hui · {data.review_count} à revoir · {data.never_count} jamais évaluée(s)
+        {pct(data.solid_share)} solide aujourd’hui · {data.review_count} à revoir · {count(data.never_count, 'jamais évaluée(s)')}
         {data.weighted ? ' (pondéré par les heures)' : ''}
       </Text>
       <ScrollArea.Autosize mah="calc(100vh - 420px)">
@@ -264,7 +265,7 @@ function MiniCurve({ points }: { points: FamilyReport['curve'] }) {
   const w = 240, h = 50
   const xy = points.map((p, i) => [4 + i * (w - 8) / (points.length - 1), h - 4 - p.value * (h - 8)])
   return (
-    <svg width={w} height={h} role="img" aria-label="Progression de l'élève par rapport à son passé">
+    <svg width={w} height={h} role="img" aria-label="Progression de l’élève par rapport à son passé">
       <polyline points={xy.map(([x, y]) => `${x},${y}`).join(' ')} fill="none"
         stroke="var(--mantine-color-teal-6)" strokeWidth={2} />
       {xy.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={2.5} fill="var(--mantine-color-teal-6)" />)}
@@ -297,7 +298,7 @@ export function StudentFamilyReport({ studentId, subject }: { studentId: string;
       {!data ? <Loader size="sm" /> : (
         <>
           <Text size="xs" fw={700} c="dimmed" tt="uppercase">Trois acquis</Text>
-          {data.acquired.length === 0 && <Text size="sm" c="dimmed">Pas encore d'acquis solide.</Text>}
+          {data.acquired.length === 0 && <Text size="sm" c="dimmed">Pas encore d’acquis solide.</Text>}
           {data.acquired.map((a) => <Text key={a.competency_id} size="sm">• <MathText text={a.label} /></Text>)}
           <Text size="xs" fw={700} c="dimmed" tt="uppercase" mt="xs">Une chose à travailler</Text>
           {data.to_work ? (draft ? (
@@ -314,7 +315,7 @@ export function StudentFamilyReport({ studentId, subject }: { studentId: string;
           )) : <Text size="sm" c="dimmed">Rien de particulier.</Text>}
           <Group gap="md" mt="xs" align="flex-end">
             <MiniCurve points={data.curve} />
-            <Text size="sm">{data.vanquished} erreur(s) vaincue(s)</Text>
+            <Text size="sm">{count(data.vanquished, 'erreur(s) vaincue(s)')}</Text>
           </Group>
           {draft && <Textarea size="xs" autosize minRows={1} label="Mot du professeur (facultatif)" value={note}
             onChange={(e) => setNote(e.currentTarget.value)} />}
@@ -357,18 +358,18 @@ export function ClassFamilyReportsModal({ classId, subject, opened, onClose }: {
       <Stack gap="sm">
         <Text size="xs" c="dimmed">
           Une page par élève : trois acquis, une chose à travailler avec un geste à la maison, sa courbe comparée à son
-          propre passé, ses erreurs vaincues. Relisez et validez chaque bilan (volet de l'élève) avant d'imprimer :
-          seuls les bilans validés partent à l'impression.
+          propre passé, ses erreurs vaincues. Relisez et validez chaque bilan (volet de l’élève) avant d’imprimer :
+          seuls les bilans validés partent à l’impression.
         </Text>
         <Group justify="space-between">
           <Select size="xs" w={220} data={periodChoices()} value={period} onChange={(v) => v && setPeriod(v)} allowDeselect={false} />
           <Group gap="xs">
             <Button size="xs" variant="light" onClick={() => api.post<{ prepared: number }>(base + q)
-              .then((r) => { notifications.show({ color: 'teal', message: `${r.prepared} brouillon(s) préparé(s)` }); void load() })
+              .then((r) => { notifications.show({ color: 'green', message: `${count(r.prepared, 'brouillon(s) préparé(s)')}` }); void load() })
               .catch(showError)}>Préparer les brouillons</Button>
             <Button size="xs" leftSection={<Download size={12} />} disabled={!approved}
               onClick={() => download(`${base}.pdf${q}`, 'bilans-famille.pdf').then(load).catch(showError)}>
-              Imprimer les {approved} validé(s)
+              Imprimer les {count(approved, 'validé(s)')}
             </Button>
           </Group>
         </Group>

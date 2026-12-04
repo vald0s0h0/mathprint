@@ -19,7 +19,7 @@ from ..models import (
     Competency, CompetencyFramework, ExercisePreference, GeneratedExercise,
     SesamathsChapterExtraction, SesamathsLlmCache, User,
 )
-from ..services import bank_health, exercise_gen, figures, scoring
+from ..services import bank_health, figures, scoring
 
 router = APIRouter(prefix="/api/content", tags=["content"],
                    dependencies=[Depends(current_user)])
@@ -202,47 +202,6 @@ def bank_health_report(db: Session = Depends(get_db)):
     return {"exhaustion": bank_health.exhaustion(db), "field": bank_health.field_report(db)}
 
 
-@router.get("/sesamaths/raw")
-def sesamaths_raw(competency_id: str, db: Session = Depends(get_db)):
-    """État + pages OCR brutes (Mistral) de la Série d'une compétence — onglet
-    diagnostic « Sésamaths » de la banque, pour vérifier ce que l'OCR a
-    vraiment lu AVANT de regarder ce que l'adaptateur en a fait. Lecture
-    seule : ne déclenche jamais d'extraction (cf. services.sesamaths.
-    extraction_state) ; utiliser « Compléter la banque » pour ça."""
-    comp = db.get(Competency, competency_id)
-    if not comp:
-        raise HTTPException(404, "Compétence inconnue")
-    from ..services import sesamaths
-    return sesamaths.extraction_state(db, comp)
-
-
-class GenerateExercisesIn(BaseModel):
-    competency_id: str
-    level: int  # 1-5
-    # même choix que dans l'assistant sujet (cf. assessments.AssessmentPatch) :
-    # extraction du manuel ou création Gemini — les deux pools sont séparés
-    source: Literal["sesamaths", "gemini"] = "sesamaths"
-
-
-@router.post("/exercises/generate",
-             dependencies=[Depends(require_role("admin"))])
-def generate_exercises(body: GenerateExercisesIn, db: Session = Depends(get_db)):
-    """Complète la banque pour (compétence, niveau) à partir de la source
-    demandée : extraction Sésamaths (tout ce que la Série du manuel contient)
-    ou création Gemini (jusqu'à settings.gemini_bank_target)."""
-    comp = db.get(Competency, body.competency_id)
-    if not comp:
-        raise HTTPException(404, "Compétence inconnue")
-    try:
-        rows = exercise_gen.ensure_bank(db, comp, max(1, min(5, body.level)),
-                                        source=body.source)
-    except Exception as e:
-        db.commit()  # conserver ce qui a éventuellement été produit
-        raise HTTPException(502, f"Génération impossible : {e}")
-    db.commit()
-    return {"count": len(rows), "exercises": [_exercise_out(ex, comp) for ex in rows]}
-
-
 @router.post("/exercises/{exercise_id}/retire",
              dependencies=[Depends(require_role("admin"))])
 def retire_exercise(exercise_id: str, db: Session = Depends(get_db)):
@@ -294,19 +253,6 @@ def card_preview(body: CardPreviewIn, db: Session = Depends(get_db)):
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise HTTPException(422, "Impossible de rendre cette carte") from exc
     return Response(png, media_type="image/png")
-
-class FigureIn(BaseModel):
-    figure_json: dict
-
-
-@router.post("/figures/render")
-def render_figure(body: FigureIn):
-    """PNG d'une figure paramétrée (aperçu web identique à l'impression)."""
-    norm = figures.validate_figure(body.figure_json)
-    if norm is None:
-        raise HTTPException(422, "Figure invalide")
-    return Response(figures.render_figure(norm), media_type="image/png")
-
 
 @router.get("/exercises/{exercise_id}/figure.png")
 def exercise_figure(exercise_id: str, request: Request,

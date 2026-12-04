@@ -9,7 +9,6 @@ détection QCM et vide.
 Le scan original n'est jamais modifié (RM-002) ; tous les dérivés sont
 reproductibles. Une page non identifiée est bloquée, jamais devinée (RM-001).
 """
-import io
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -571,11 +570,6 @@ def calibrate_dropout(warped: np.ndarray) -> DropoutProfile | None:
     return best
 
 
-def sample_dropout_target(warped: np.ndarray) -> DropoutProfile | None:
-    """Alias conservé : réglage du masque calibré sur la grille pipette."""
-    return calibrate_dropout(warped)
-
-
 def dropout_filter(crop: np.ndarray, target: DropoutProfile | None = None) -> np.ndarray:
     """Supprime les teintes rouge/orangé claires (cadres, lignes guides) ;
     conserve l'encre noire et bleue de l'élève (§5.3). `target` (réglage calibré sur
@@ -837,23 +831,10 @@ def blank_decision_confidence(density: float,
     return 0.99 if density < threshold * 0.5 else 0.0
 
 
-def detect_qcm(warped: np.ndarray, boxes: list[dict],
-               threshold: float = QCM_THRESHOLD) -> tuple[list[int] | None, list[float]]:
-    """Détection QCM à seuil fixe (une zone isolée, sans contexte de page).
-    Conservée pour les appels directs et les tests ; le pipeline passe désormais
-    par `qcm_densities` + `adapt_qcm_threshold` + `select_qcm` (seuil par page)."""
-    densities = qcm_densities(warped, boxes)
-    selected = [b["index"] for b, d in zip(boxes, densities) if d >= threshold]
-    borderline = [d for d in densities if threshold * 0.5 <= d < threshold]
-    if borderline and not selected:
-        return None, densities
-    return selected, densities
-
-
 def grid_selection(boxes: list[dict], densities: list[float], thr: QcmThreshold
                    ) -> list[int] | None:
     """Sélection par ligne d'une grille à partir de densités déjà mesurées
-    (cf. `detect_grid`) ; None si une case est ambiguë ou une ligne doublement
+    (cf. `decide_boxes`) ; None si une case est ambiguë ou une ligne doublement
     cochée."""
     lo, hi = thr.band
     if any(lo <= d < hi for d in densities):
@@ -882,18 +863,6 @@ def grid_row_states(boxes: list[dict], densities: list[float], thr: QcmThreshold
         if density >= thr.value:
             rows[int(box.get("row", 0))].append(int(box.get("col", 0)))
     return [sorted(rows.get(i, [])) for i in range((max(rows) + 1) if rows else 0)]
-
-
-def detect_grid(warped: np.ndarray, boxes: list[dict], thr: QcmThreshold
-                ) -> tuple[list[int] | None, list[float]]:
-    """Grille cochée (checkbox_grid) : une case cochée PAR LIGNE. Réutilise les
-    densités QCM + le seuil (adaptatif) de la page — la grille est un QCM à choix
-    unique par ligne. Retourne (sélection par ligne, densités) : `selection[i]` =
-    indice de la colonne cochée à la ligne i (-1 = rien coché). None (→ revue) si
-    une case est AMBIGUË (densité dans la bande) ou si une ligne porte PLUSIEURS
-    coches (choix multiple interdit sur une ligne)."""
-    densities = qcm_densities(warped, boxes)
-    return grid_selection(boxes, densities, thr), densities
 
 
 # --- 2e passe des cases à cocher -------------------------------------------

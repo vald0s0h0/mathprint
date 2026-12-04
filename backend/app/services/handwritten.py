@@ -533,24 +533,6 @@ def free_verso(db, assessment, copy) -> bool:
     return db.query(DocumentPage).filter_by(copy_id=copy.id).count() % 2 == 1
 
 
-def free_in_pile(db, assessment) -> dict[str, bool] | None:
-    """D'après la pile scannée, telle que l'impression la regroupera
-    (overlay_queue.group_sheets) : la dernière feuille de chaque copie a-t-elle une
-    face verso libre ? None tant qu'aucun overlay n'existe.
-
-    Sujet recto seul : tout verso est blanc. Sujet recto-verso : seulement si le
-    sujet n'a AUCUNE page à cet endroit (nombre impair de faces) et que la dernière
-    feuille de la pile porte bien la dernière page. Un verso absent de la pile peut
-    être une page écrite par l'élève et mal scannée : on n'imprime jamais dessus."""
-    from pypdf import PdfReader
-    from sqlalchemy import func
-
-    from ..models import DocumentPage
-    from . import overlay_queue
-    pile = _pile(db, assessment)
-    return None if pile is None else {c: free for c, (free, _wave) in pile.items()}
-
-
 def _pile(db, assessment) -> dict[str, tuple[bool, int]] | None:
     """free_in_pile, avec la pile (0, puis copies tardives) qui porte la dernière
     feuille de chaque copie : une copie scannée en deux fois n'a qu'une dernière

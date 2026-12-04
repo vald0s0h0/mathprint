@@ -18,8 +18,10 @@ tâches sont inscrites ensemble : le worker les traite dans la même vague, mod�
 une seule fois. Mathpix ne reçoit jamais de contexte.
 """
 import hashlib
+import json
 import logging
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -377,13 +379,15 @@ def _write_decision(db: Session, crop: OcrCrop, *, decision: str, stage: str, re
     return row
 
 
-def advance_crop(db: Session, crop: OcrCrop) -> str:
+def advance_crop(db: Session, crop: OcrCrop, *, plan: dict | None = None, th: dict | None = None,
+                 margin: float | None = None) -> str:
     """Fait avancer UNE découpe d'un cran si ses lectures sont arrivées. Sans réseau ni
-    note : seulement des écritures en base. Retourne le statut de la découpe."""
+    note : seulement des écritures en base. Retourne le statut de la découpe. Plan, seuils
+    et marge peuvent venir de l'appelant (lus une fois par tour de `tick`)."""
     if crop.status in ("decided", "mathpix_pending"):
         return crop.status
-    plan = rs.ocr_engine_plan(db)
-    th = rs.ocr_engine_thresholds(db)
+    plan = rs.ocr_engine_plan(db) if plan is None else plan
+    th = rs.ocr_engine_thresholds(db) if th is None else th
     roles = class_roles(plan, crop.zone_class)
     s1, s2 = roles.get("stage1", []), roles.get("stage2", [])
     jobs = db.query(OcrJob).filter_by(crop_id=crop.id).all()
@@ -403,7 +407,7 @@ def advance_crop(db: Session, crop: OcrCrop) -> str:
 
     reads = _reads(db, crop, plan, roles)
     ctx = fusion_ctx(crop)
-    margin = float(rs.ocr_setting(db, "ocr_score_margin"))
+    margin = float(rs.ocr_setting(db, "ocr_score_margin")) if margin is None else margin
     out = fusion.decide_local(ctx, reads, plan, th, phase=2 if s2_requested else 1,
                               scores=_scores(db, crop) if score_jobs else None, margin=margin)
 
@@ -628,7 +632,6 @@ def finish_zone(db: Session, batch: ScanBatch, zone: ResponseZone) -> bool:
     from ..models import Copy, Student
     copy = db.get(Copy, item.copy_id)
     student = db.get(Student, copy.student_id)
-    accept = float(rs.ocr_setting(db, "ocr_accept_confidence"))
     threshold = pipeline.ocr_confidence_threshold(db)
     items = asm["items"]
     corr_id = skeleton.get("corr_id", "")
@@ -784,18 +787,58 @@ def finish_shadow_zones(db: Session) -> int:
     return n
 
 
+# Découpes déjà évaluées, avec l'état de leurs jobs à ce moment-là : un tour ne relit que
+# celles dont un job a changé ; un balayage complet toutes les 10 min (et à chaque
+# changement de plan ou de seuils) sert de filet de sécurité.
+_SEEN: dict[str, tuple] = {}
+_FULL_SWEEP_S = 600
+_last_full_sweep = 0.0
+_last_config: str | None = None
+
+
+def _crop_signatures(db: Session, crops: list[OcrCrop]) -> dict[str, tuple]:
+    """État de chaque découpe et de ses jobs, en une requête par tranche de 500."""
+    jobs: dict[str, list] = {c.id: [] for c in crops}
+    ids = list(jobs)
+    for i in range(0, len(ids), 500):
+        for crop_id, kind, engine, status in (
+                db.query(OcrJob.crop_id, OcrJob.kind, OcrJob.engine, OcrJob.status)
+                .filter(OcrJob.crop_id.in_(ids[i:i + 500]))):
+            jobs[crop_id].append((kind, engine, status))
+    return {c.id: (c.status, c.zone_class, json.dumps(c.context_json, sort_keys=True, default=str),
+                   tuple(sorted(jobs[c.id]))) for c in crops}
+
+
 def tick(db: Session) -> dict:
-    """Un tour de l'orchestrateur (thread de fond) : avance les découpes, Mathpix, zones, reprise."""
-    out = {"advanced": 0, "mathpix": 0, "resumed": 0, "shadow_zones": 0}
+    """Un tour de l'orchestrateur (thread de fond) : avance les découpes, Mathpix, zones, reprise,
+    puis finalise les lots corrigés sans revue ouverte."""
+    global _last_full_sweep, _last_config
+    out = {"advanced": 0, "mathpix": 0, "resumed": 0, "shadow_zones": 0, "skipped": 0}
+    plan = rs.ocr_engine_plan(db)
+    th = rs.ocr_engine_thresholds(db)
+    margin = float(rs.ocr_setting(db, "ocr_score_margin"))
+    config = json.dumps([plan, th, margin], sort_keys=True, default=str)
+    full = config != _last_config or time.monotonic() - _last_full_sweep >= _FULL_SWEEP_S
+    if full:
+        _last_full_sweep, _last_config = time.monotonic(), config
     open_crops = (db.query(OcrCrop).filter(OcrCrop.status.in_(("pending", "local_done"))).limit(500).all())
+    signatures = _crop_signatures(db, open_crops)
     for crop in open_crops:
+        # Mac éteint : rien n'a bougé depuis le tour précédent, inutile de relire jobs et
+        # lectures. L'arrivée des résultats passe de toute façon par advance_after_results.
+        if not full and _SEEN.get(crop.id) == signatures[crop.id]:
+            out["skipped"] += 1
+            continue
         try:
-            if advance_crop(db, crop) == "decided":
+            if advance_crop(db, crop, plan=plan, th=th, margin=margin) == "decided":
                 out["advanced"] += 1
             db.commit()
+            _SEEN[crop.id] = signatures[crop.id]
         except Exception:
             logger.exception("avancement de la découpe %s", crop.id)
             db.rollback()
+    for crop_id in set(_SEEN) - set(signatures):
+        del _SEEN[crop_id]
     for crop in db.query(OcrCrop).filter(OcrCrop.status == "mathpix_pending", OcrCrop.mode == "shadow").all():
         resolve_shadow_mathpix(db, crop)
     # Seulement les échantillons complets pas encore conclus (pas de clé `action`) : avec
@@ -813,6 +856,10 @@ def tick(db: Session) -> dict:
     out["shadow_zones"] = finish_shadow_zones(db)
     db.commit()
     out["resumed"] = resume_ready_batches(db)
+    from .pipeline import finalize_reviewed_batches
+    out["finalized"] = finalize_reviewed_batches(db)
+    from .batch_archive import maybe_archive_idle
+    out["archived"] = maybe_archive_idle(db)
     return out
 
 

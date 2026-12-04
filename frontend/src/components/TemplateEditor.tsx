@@ -10,7 +10,7 @@ import {
 import { notifications } from '@mantine/notifications'
 import { Eye, RotateCcw, Save } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, getToken } from '../api'
+import { api, authBlob } from '../api'
 import MathText from './MathText'
 
 export type DocTemplates = {
@@ -133,13 +133,12 @@ export default function TemplateEditor() {
   async function previewPdf() {
     setPdfBusy(true)
     try {
-      const res = await fetch('/api/settings/templates/preview', {
+      const blob = await authBlob('/api/settings/templates/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ templates: tpl }),
       })
-      if (!res.ok) throw new Error('Aperçu indisponible')
-      setPdfUrl(URL.createObjectURL(await res.blob()))
+      setPdfUrl(URL.createObjectURL(blob))
     } catch (e) {
       notifications.show({ color: 'red', message: (e as Error).message })
     } finally {
@@ -153,9 +152,9 @@ export default function TemplateEditor() {
     <Stack>
       <Group justify="space-between" align="flex-start">
         <Text size="sm" c="dimmed" maw={520}>
-          Cliquez un élément de l'aperçu pour le sélectionner, tirez la poignée bleue
+          Cliquez un élément de l’aperçu pour le sélectionner, tirez la poignée bleue
           pour redimensionner le texte. La géométrie du code de page et des marqueurs de coin est
-          figée (repérage scanner) et n'est pas modifiable.
+          figée (repérage scanner) et n’est pas modifiable.
         </Text>
         <Group gap="xs">
           <Button size="xs" variant="default" leftSection={<RotateCcw size={14} />}
@@ -293,13 +292,13 @@ export default function TemplateEditor() {
 
           {tab === 'header' && (
             <Stack gap="sm" mt="md">
-              <ColorInput size="xs" label="Couleur d'accent (titre + filet)"
+              <ColorInput size="xs" label="Couleur d’accent (titre + filet)"
                 value={h.accent} onChange={(v) => set('header', { accent: v })} />
               <Switch size="xs" label="Afficher type et date"
                 checked={h.show_date}
                 onChange={(e) => set('header', { show_date: e.currentTarget.checked })} />
               <Text size="xs" c="dimmed">
-                Tailles : cliquez le nom, la classe ou le titre dans l'aperçu.
+                Tailles : cliquez le nom, la classe ou le titre dans l’aperçu.
               </Text>
             </Stack>
           )}

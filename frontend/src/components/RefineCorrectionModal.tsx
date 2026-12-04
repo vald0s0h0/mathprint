@@ -33,10 +33,11 @@ import {
   useCallback, useEffect, useMemo, useReducer, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { api, getToken, openFile } from '../api'
+import { api, authBlob, openFile } from '../api'
 import MathText, { MathAnswer } from './MathText'
 import FeedbackEditor from './FeedbackEditor'
 import PrintButton from './PrintButton'
+import { count } from '../utils/plural'
 
 type CopyEntry = {
   copy_id: string; student: string; note: string | null; points: string | null
@@ -115,11 +116,8 @@ function AppreciationPreview({ copyId, version, width }: { copyId: string; versi
   const px = Math.min(2000, Math.ceil((width * (window.devicePixelRatio || 1)) / 100) * 100)
   useEffect(() => {
     let alive = true
-    const token = getToken()
     setFailed(false)
-    fetch(`/api/scans/copies/${copyId}/appreciation.png?w=${px}&v=${version}`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+    authBlob(`/api/scans/copies/${copyId}/appreciation.png?w=${px}&v=${version}`)
       .then((b) => {
         if (!alive) return
         const next = URL.createObjectURL(b)
@@ -136,7 +134,7 @@ function AppreciationPreview({ copyId, version, width }: { copyId: string; versi
       border: '1px solid var(--mp-border-subtle)', boxShadow: '0 1px 4px rgba(0,0,0,.08)',
       overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {url ? (
-        <img src={url} alt="Aperçu de l'appréciation" title="Ouvrir en grand"
+        <img src={url} alt="Aperçu de l’appréciation" title="Ouvrir en grand"
           style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
           onClick={() => { openFile(`/api/scans/copies/${copyId}/appreciation.png?w=1600&v=${version}`).catch(() => {}) }} />
       ) : failed ? (
@@ -276,9 +274,7 @@ class PreviewLoader {
 
   private async fetchJob(job: PreviewJob) {
     try {
-      const r = await fetch(job.src, { headers: { Authorization: `Bearer ${getToken()}` } })
-      if (!r.ok) throw new Error(`Aperçu indisponible (${r.status})`)
-      const url = URL.createObjectURL(await r.blob())
+      const url = URL.createObjectURL(await authBlob(job.src))
       try {
         const img = new Image()
         img.src = url
@@ -731,8 +727,8 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
       {!pointsOnly && (
         <Text size="xs" c="dimmed">
           {review
-            ? "Vérifiez ce que la lecture a vu et corrigez-le tel que l'élève l'a écrit : c'est ce qui partira en correction."
-            : "Corrigez la réponse telle que l'élève l'a écrite : la note est recalculée automatiquement."}
+            ? "Vérifiez ce que la lecture a vu et corrigez-le tel que l’élève l’a écrit : c’est ce qui partira en correction."
+            : "Corrigez la réponse telle que l’élève l’a écrite : la note est recalculée automatiquement."}
         </Text>
       )}
       {review && pointsOnly && (
@@ -1063,7 +1059,7 @@ export default function RefineCorrectionModal({
         if (st.error) throw new Error(st.error)
         // rendu terminé mais une correction est arrivée entre-temps : nouveau tour
       }
-      throw new Error("L'overlay n'a pas pu être mis à jour — réessayez.")
+      throw new Error("L’overlay n’a pas pu être mis à jour — réessayez.")
     } catch (e) {
       notifications.show({ color: 'red', autoClose: 8000, message: (e as Error).message })
       return false
@@ -1264,7 +1260,7 @@ export default function RefineCorrectionModal({
             {remainingOcr > 0 && (
               <Badge color="orange" variant="light">{remainingOcr} lecture{remainingOcr > 1 ? 's' : ''} à faire dans OCRiser</Badge>
             )}
-            <Tooltip label={remainingOcr > 0 ? 'Terminez d\'abord les lectures d\'OCRiser' : 'Les lectures vérifiées partent en correction'}>
+            <Tooltip label={remainingOcr > 0 ? 'Terminez d’abord les lectures d’OCRiser' : 'Les lectures vérifiées partent en correction'}>
               <Button size="sm" loading={launching} disabled={remainingOcr > 0} onClick={launch}>
                 Lancer la correction
               </Button>
@@ -1282,7 +1278,7 @@ export default function RefineCorrectionModal({
             <Button size="sm" variant="light" leftSection={<RefreshCw size={14} />}
               loading={regenerating && !closing} disabled={!status.stale || busy}
               onClick={() => { regenerate() }}>
-              Régénérer l'overlay
+              Régénérer l’overlay
             </Button>
             <Button size="sm" loading={closing} onClick={ok}>OK</Button>
             <ActionIcon variant="subtle" color="gray" size="lg" onClick={requestClose}
@@ -1435,7 +1431,7 @@ export default function RefineCorrectionModal({
               onChange={(v) => v && setPrintScope(v as 'page' | 'copy' | 'several')}
               data={[
                 { value: 'page', label: `Cette page (page ${firstShown + 1} de ${entry?.student ?? ''})` },
-                { value: 'copy', label: `La copie de ${entry?.student ?? ''} (${entry?.subject?.pages ?? 0} page(s))` },
+                { value: 'copy', label: `La copie de ${entry?.student ?? ''} (${count(entry?.subject?.pages ?? 0, 'page(s)')})` },
                 { value: 'several', label: 'Plusieurs copies…' },
               ]} />
             {printScope === 'several' && (
@@ -1494,8 +1490,8 @@ export default function RefineCorrectionModal({
         title={<Text fw={650}>Overlay pas encore régénéré</Text>}>
         <Stack>
           <Text size="sm">
-            Les corrections modifiées ne figurent pas encore sur l'overlay à imprimer.
-            Tant qu'il n'est pas régénéré, son impression est bloquée.
+            Les corrections modifiées ne figurent pas encore sur l’overlay à imprimer.
+            Tant qu’il n’est pas régénéré, son impression est bloquée.
           </Text>
           <Group justify="flex-end">
             <Button variant="subtle" color="gray" onClick={() => { setConfirmClose(false); onClose() }}>

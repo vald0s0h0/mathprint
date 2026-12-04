@@ -126,10 +126,6 @@ DIFFICULTY_COLORS = {
 }
 
 
-def _difficulty_color(level3: int) -> Color:
-    return DIFFICULTY_COLORS[_level3(level3)]
-
-
 def _level3(level) -> int:
     """Niveau borné à 1-3. Tolère une échelle 1-5 résiduelle (exercice de banque
     figé sur une copie AVANT la migration) en la repliant par la conversion
@@ -1874,7 +1870,7 @@ QCM_CORR_RESERVE = QCM_BOX + QCM_CORR_GAP
 # Détection : la case imprimée (2 mm) est plus petite que la tolérance de
 # recalage ET que le geste de l'élève (la coche déborde souvent). On mesure donc
 # l'encre dans une FENÊTRE ÉLARGIE autour de la case (case + marge), posée ici
-# dans la méta et relue par worker_cv.detect_qcm. La marge est ASYMÉTRIQUE :
+# dans la méta et relue par worker_cv (mesure des cases). La marge est ASYMÉTRIQUE :
 # large à gauche/haut/bas (zone blanche), RÉDUITE à droite pour rester loin du
 # label du choix (encre noire, NON retirée par le dropout ; il commence à 1,6 mm
 # à droite de la case). Le corps de la coche, capté à gauche, suffit à décider.
@@ -2985,7 +2981,7 @@ def _draw_answer_zone(c: canvas.Canvas, x: float, y: float, w: float, h: float,
                           "x_pt": bx, "y_pt": by, "w_pt": box, "h_pt": box,
                           # fenêtre de DÉTECTION élargie (robuste au recalage et à
                           # la coche qui déborde), marge droite réduite (label) —
-                          # lue par worker_cv.detect_qcm
+                          # lue par worker_cv (mesure des cases)
                           "detect": {"x_pt": bx - dm, "y_pt": by - dm,
                                      "w_pt": box + dm + dmr, "h_pt": box + 2 * dm},
                           "correction_box": {"x_pt": corr_x, "y_pt": by,

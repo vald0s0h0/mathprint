@@ -40,12 +40,6 @@ export function lateJobNames(job: LateJob) {
   return job.students.length > 3 ? `${shown} +${job.students.length - 3}` : shown
 }
 
-export function lateJobDate(job: LateJob) {
-  return job.created_at
-    ? new Date(job.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
-    : ''
-}
-
 function SheetImage({ src, alt }: { src: string | null; alt: string }) {
   if (!src) return <Text size="xs" c="dimmed">Aperçu indisponible</Text>
   return (

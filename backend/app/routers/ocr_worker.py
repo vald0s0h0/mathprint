@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import OcrCrop, OcrJob
+from ..models import OcrCrop
 from ..services import ocr_queue
 from ..services import runtime_settings as rs
 

@@ -16,7 +16,6 @@ Chaque figure est rasterisée en PNG et mise en cache disque.
 
 import hashlib
 from pathlib import Path
-from io import BytesIO
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -126,31 +125,6 @@ _PHOTO_TOP_COLORS = 24
 _PHOTO_QUANT_BUCKET = 16
 
 
-def is_photograph(png_bytes: bytes) -> bool:
-    """Distingue déterministiquement une photographie d'un schéma/diagramme/
-    figure géométrique/capture d'écran/dessin — aucun LLM, aucune vision par
-    ordinateur entraînée, uniquement des statistiques de pixels.
-
-    Une photo a une palette quasi continue (dégradés naturels, bruit de
-    capteur) : même après quantification large, il faut beaucoup de couleurs
-    pour couvrir l'image. Un schéma/diagramme/BD est fait de larges aplats
-    (fond blanc + quelques traits/couleurs) : un petit nombre de couleurs
-    dominantes couvre l'essentiel des pixels.
-    """
-    from PIL import Image
-
-    img = Image.open(BytesIO(png_bytes)).convert("RGB")
-    img.thumbnail((160, 160))
-    arr = np.asarray(img).reshape(-1, 3).astype(np.int32)
-    if arr.shape[0] == 0:
-        return False
-    quant = (arr // _PHOTO_QUANT_BUCKET) * _PHOTO_QUANT_BUCKET
-    _, counts = np.unique(quant, axis=0, return_counts=True)
-    counts.sort()
-    coverage = counts[::-1][:_PHOTO_TOP_COLORS].sum() / arr.shape[0]
-    return coverage < _PHOTO_COVERAGE_THRESHOLD
-
-
 def _finish_legacy(fig) -> bytes:
     """Les anciens tracés gardent aussi une police lisible à taille imprimée.
 
@@ -197,8 +171,7 @@ def render_rectangle(length: float, width: float, unit: str = "cm", show_diagona
 
     # Diagonale optionnelle
     if show_diagonal:
-        diag = np.sqrt(length**2 + width**2)
-        ax.plot([0, length], [0, width], 'k--', linewidth=1, label=f'diagonale')
+        ax.plot([0, length], [0, width], 'k--', linewidth=1, label='diagonale')
         ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.15),
                   frameon=False, fontsize=10)
 

@@ -26,7 +26,7 @@ jour DSM au préalable.
    `mathprint` (clic droit → Créer → Dossier). Chemin obtenu, par exemple :
    `/docker/mathprint`.
 3. Dans ce dossier, créer trois sous-dossiers vides : `volumes`, puis à
-   l'intérieur `volumes/postgres`, `volumes/redis`, `volumes/data`.
+   l'intérieur `volumes/postgres`, `volumes/data`.
    *(Docker les recrée de toute façon tout seul au premier démarrage si vous
    les oubliez — cette étape est juste pour vérifier l'arborescence.)*
 
@@ -47,7 +47,6 @@ administrateur, eux, n'ont **rien à préparer ici** — voir §6.
 
    ```env
    DB_PASSWORD=<mot de passe long et unique>
-   MOCK_MODE=false
    MATHPRINT_VERSION=latest
    ```
 
@@ -55,9 +54,6 @@ administrateur, eux, n'ont **rien à préparer ici** — voir §6.
      (20+ caractères, mélange de mots/chiffres) ; elle n'est jamais affichée
      nulle part dans l'application. Si vous avez un gestionnaire de mots de
      passe, générez-la là plutôt qu'à la main.
-   - `MOCK_MODE=false` : désactive la classe fictive « 5e Mock » et les
-     réponses simulées — à mettre à `true` uniquement pour tester l'appli
-     sans données réelles.
    - `MATHPRINT_VERSION=latest` : le NAS suit automatiquement chaque nouvelle
      publication (voir §7). Remplacer par ex. `1.2.0` pour figer une version
      précise et couper la mise à jour automatique — **sans le `v`** : le tag
@@ -343,7 +339,7 @@ Deux niveaux complémentaires :
 - **Applicatif** : dans Kiro & Nina, Paramètres → Système → **Sauvegarder
   maintenant** (dump de la base dans `/data/backups`, rétention 30 fichiers).
 - **NAS** : pour survivre à une panne de disque, sauvegarder le dossier
-  `/docker/mathprint/volumes` en entier (contient la base Postgres, Redis, les
+  `/docker/mathprint/volumes` en entier (contient la base Postgres, les
   documents générés, les manuels déposés et les exercices publiés depuis cette
   instance) avec **Hyper Backup** (Centre de paquets → installer
   Hyper Backup → nouvelle tâche → sélectionner le dossier partagé
@@ -453,3 +449,41 @@ vérifiez-la une fois avec `curl -i http://fabre.tail428d1a.ts.net:7070/api/ocr-
   `ocr_montages`) sont créées au démarrage de l'API ; deux colonnes ajoutées aux tables du lot 1 le sont
   par la migration. Vérifié sur PostgreSQL 16 (la version de l'image `postgres:16-alpine`).
 - Ne lancez pas la suite de tests sur le NAS.
+
+---
+
+## 12. IA sur le NAS (Codex, abonnement ChatGPT)
+
+Depuis le 2026-12-04, le NAS appelle lui-même l'IA, sans passer par le Mac :
+
+| Usage | Moteur | Réglage |
+|---|---|---|
+| Correction des réponses écrites (`llm_queued`) | Terra | `MATHPRINT_CORRECTION_ENGINE` |
+| Appréciations, liste des erreurs, bilan du professeur | Terra (effort `high`), secours Sol | `MATHPRINT_APPRECIATION_ENGINE`, `…_SECOURS_ENGINE` |
+| Assistant Sujets | Sol | `MATHPRINT_IA_ORDRE` |
+
+L'image `api` contient le binaire `codex` (Dockerfile, `CODEX_VERSION`) et la forge
+(`/app/agents/forge`). La connexion vit dans `volumes/data/codex/` (`CODEX_HOME=/data/codex`) :
+elle survit aux mises à jour de l'image. Ce dossier contient un jeton : ne le partagez pas.
+
+**Mise en route** (une fois, en SSH sur le NAS, dans `/volume1/docker/mathprint`) :
+
+1. Dans `compose.yaml`, service `api`, ajouter les variables du bloc « IA en ligne de
+   commande » de `docker-compose.yml` (au moins `MATHPRINT_VAGUE_LOCALE: "true"` et
+   `MATHPRINT_HANDWRITING_ENGINE: police`), puis `sudo docker compose up -d api`.
+2. Se connecter à l'abonnement :
+   `sudo docker exec -it mathprint-api-1 codex login --device-auth`
+   (ouvrir l'adresse affichée, taper le code ; si ChatGPT refuse, activer « code d'appareil
+   pour Codex » dans ses réglages de sécurité, ou copier `~/.codex/auth.json` d'un poste
+   déjà connecté vers `volumes/data/codex/auth.json`).
+   Vérifier : `sudo docker exec mathprint-api-1 codex login status`.
+3. Essai court :
+   `echo 'Réponds seulement {"ok": true}' | sudo docker exec -i mathprint-api-1 codex exec --skip-git-repo-check --sandbox read-only -C /tmp --model gpt-6.1-terra -- -`
+4. Arrêter la relève par le Mac (`launchctl bootout gui/$(id -u)/com.kironina.appreciations`
+   sur le Mac) : le NAS rédige lui-même.
+
+**Fonctionnement** : quand un lot finit sa notation avec des réponses à trancher, le
+travailleur `services/correction_job.py` les corrige en fond, un devoir à la fois ; la
+ligne du lot affiche « Correction par l'IA en cours » avec un indicateur. Le lot se
+finalise seul. Fenêtre d'usage épuisée : pause d'une heure (badge orange), puis reprise.
+Au redémarrage de l'API, ce qui attend encore est repris.

@@ -72,7 +72,7 @@ export default function Agenda() {
           --fc-list-event-hover-bg-color: var(--mantine-color-default-hover); font-size: 13px }`}</style>
       <Group justify="space-between">
         <Title order={2}>Agenda</Title>
-        <Text size="xs" c="dimmed">Heure d'Abidjan · glisser une proposition orange pour la déplacer · sélectionner un créneau vide pour proposer une visite</Text>
+        <Text size="xs" c="dimmed">Heure d’Abidjan · glisser une proposition orange pour la déplacer · sélectionner un créneau vide pour proposer une visite</Text>
       </Group>
       {alerte && <Alert color="yellow" variant="light" p={8}><Text size="xs">{alerte} : seuls les rendez-vous de la messagerie sont affichés.
         Autoriser une fois : <b>~/KiroNina-data/messagerie/bin/kn-agenda acces</b> dans le Terminal.</Text></Alert>}
@@ -96,7 +96,7 @@ export default function Agenda() {
         </Paper>
         <Paper withBorder radius="md" p="sm" style={{ width: 280, flexShrink: 0 }} visibleFrom="md">
           <ScrollArea h="calc(100vh - 210px)">
-            <Text size="sm" fw={700} mb={6}>Proposées par l'agent ({proposes.length})</Text>
+            <Text size="sm" fw={700} mb={6}>Proposées par l’agent ({proposes.length})</Text>
             <Stack gap={4} mb="md">
               {proposes.length === 0 && <Text size="xs" c="dimmed">Aucune visite en attente cette semaine.</Text>}
               {proposes.map((e) => (
@@ -166,7 +166,7 @@ function Proposer({ creneau, comptes, onClose, onFini }: {
           <TextInput type="datetime-local" label="Fin" value={fin} onChange={(e) => setFin(e.currentTarget.value)} />
         </Group>
         <Textarea autosize minRows={3} label="Objectif" value={texte} onChange={(e) => setTexte(e.currentTarget.value)}
-          placeholder="Rencontrer la directrice, proposer l'essai ; apporter la fiche et deux copies." />
+          placeholder="Rencontrer la directrice, proposer l’essai ; apporter la fiche et deux copies." />
         <Group justify="flex-end">
           <Button variant="default" onClick={() => creer(false)} disabled={!compte}>Proposer seulement</Button>
           <Button color="teal" onClick={() => creer(true)} disabled={!compte}>Planifier</Button>

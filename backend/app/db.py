@@ -45,7 +45,8 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, ...]]] = {
     "scan_batches": [("overlay_printed", "BOOLEAN"), ("overlay_distributed", "BOOLEAN"),
                      ("refine_rev", "INTEGER", "0"), ("overlay_rev", "INTEGER", "0"),
                      ("overlay_print_json", "JSON"), ("overlay_wave", "INTEGER", "0"),
-                     ("waves_json", "JSON")],
+                     ("waves_json", "JSON"), ("touched_at", "TIMESTAMP", "NULL"),
+                     ("archived_at", "TIMESTAMP", "NULL")],
     "scanned_pages": [("manual_page_id", "TEXT"), ("dismissed", "BOOLEAN"),
                       ("wave", "INTEGER", "0"), ("replaces_page_id", "TEXT")],
     # arrivées et départs datés en cours d'année (services.roster)
@@ -203,6 +204,39 @@ _ADDED_INDEXES: dict[str, tuple[str, str]] = {
     # diagnostic de la lecture OCR : requêtes agrégées sur de gros volumes de décisions
     "ix_ocr_decisions_batch": ("ocr_decisions", "batch_id"),
     "ix_ocr_decisions_decision_mode": ("ocr_decisions", "decision, mode"),
+    # Clés étrangères des chemins chauds (correction, OCR, suivi). Postgres n'indexe
+    # jamais une clé étrangère de lui-même : sans ces index, chaque recherche « les
+    # réponses de cette question », « les copies de ce contrôle »… balaie la table
+    # entière, à chaque tour de la cascade OCR comme à chaque écran de correction.
+    # Noms au format de SQLAlchemy (ix_<table>_<colonne>) : un `index=True` posé plus
+    # tard sur le modèle désignera le même index au lieu d'en créer un doublon.
+    "ix_assessments_class_id": ("assessments", "class_id"),
+    "ix_students_class_id": ("students", "class_id"),
+    "ix_copies_assessment_id": ("copies", "assessment_id"),
+    "ix_copies_student_id": ("copies", "student_id"),
+    "ix_copy_items_copy_id": ("copy_items", "copy_id"),
+    "ix_document_pages_copy_id": ("document_pages", "copy_id"),
+    "ix_annotations_copy_id": ("annotations", "copy_id"),
+    "ix_scan_batches_assessment_id": ("scan_batches", "assessment_id"),
+    "ix_scanned_pages_batch_id": ("scanned_pages", "batch_id"),
+    "ix_response_zones_item_id": ("response_zones", "item_id"),
+    "ix_response_zones_page_id": ("response_zones", "page_id"),
+    "ix_student_responses_copy_item_id": ("student_responses", "copy_item_id"),
+    "ix_grading_decisions_response_id": ("grading_decisions", "response_id"),
+    "ix_manual_reviews_decision_id": ("manual_reviews", "decision_id"),
+    "ix_ocr_attempts_zone_id": ("ocr_attempts", "zone_id"),
+    "ix_ocr_crops_status": ("ocr_crops", "status"),
+    "ix_copy_results_assessment_id": ("copy_results", "assessment_id"),
+    "ix_copy_results_student_id": ("copy_results", "student_id"),
+    "ix_copy_item_results_copy_result_id": ("copy_item_results", "copy_result_id"),
+    "ix_copy_item_results_copy_item_id": ("copy_item_results", "copy_item_id"),
+    "ix_competency_evidence_student_id": ("competency_evidence", "student_id"),
+    "ix_student_levels_student_id": ("student_levels", "student_id"),
+    "ix_student_reports_student_id": ("student_reports", "student_id"),
+    "ix_jobs_assessment_id": ("jobs", "assessment_id"),
+    "ix_competencies_framework_id": ("competencies", "framework_id"),
+    "ix_generated_exercises_competency_id": ("generated_exercises", "competency_id"),
+    "ix_indigo_exercises_competency_id": ("indigo_exercises", "competency_id"),
 }
 
 
@@ -286,7 +320,11 @@ def run_migrations():
                     f"ALTER TABLE {table} ADD COLUMN {name} {col_type} "
                     f"DEFAULT {default}"))
         for index_name, (table, columns) in _ADDED_INDEXES.items():
-            if table in tables:
+            if table not in tables:
+                continue
+            # une base très ancienne peut avoir la table sans la colonne : pas d'index alors
+            present = {c["name"] for c in inspect(conn).get_columns(table)}
+            if all(col.strip() in present for col in columns.split(",")):
                 conn.execute(text(
                     f"CREATE INDEX IF NOT EXISTS {index_name} ON {table} ({columns})"))
         if "users" in tables:
@@ -312,6 +350,10 @@ def run_migrations():
                 "WHERE personalization_mode IN ('guided_individual','free_individual')"))
             conn.execute(text(
                 "UPDATE assessments SET status='ready' WHERE status='generated'"))
+        if "scan_batches" in tables:
+            # lots antérieurs à l'archivage : leur délai de 14 jours part du déploiement
+            conn.execute(text(
+                "UPDATE scan_batches SET touched_at = CURRENT_TIMESTAMP WHERE touched_at IS NULL"))
         _purge_calculator(conn, tables)
         _migrate_difficulty_to_3_levels(conn, tables)
         _backfill_item_history(conn, tables)

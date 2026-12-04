@@ -1,34 +1,35 @@
-// Bloc « Guides pour les élèves en difficulté » de l'ancien assistant, repris tel quel
-// (décision 51) : interrupteur, « Donner les guides à tous », curseur gradué et dix
-// barres par niveau avec l'effectif de chaque niveau. Même formule que le serveur
-// (guideCurve.ts, miroir de student_history.guide_ratio).
-import { Badge, Box, Card, Checkbox, Collapse, Group, Slider, Stack, Switch, Text, ThemeIcon } from '@mantine/core'
+// Bloc « Guides pour les élèves en difficulté » de l'ancien assistant (décision 51) :
+// interrupteur, « Donner les guides à tous », curseur gradué et dix barres par niveau
+// avec l'effectif de chaque niveau. Même formule que le serveur (guideCurve.ts, miroir
+// de student_history.guide_ratio). Disposé en largeur pour que l'écran des réglages
+// tienne sans défiler : réglages à gauche, barres à droite.
+import { Badge, Box, Card, Checkbox, Group, Slider, Stack, Switch, Text, ThemeIcon } from '@mantine/core'
 import { Lightbulb } from 'lucide-react'
 import { guideRatio } from '../subjects/guideCurve'
 
 export type LevelCount = { level: number; count: number }
 
-function GuideGradient({ reach, levels }: { reach: number; levels: LevelCount[] }) {
+function GuideGradient({ reach, all, levels }: { reach: number; all: boolean; levels: LevelCount[] }) {
   const byLevel = new Map(levels.map((l) => [l.level, l.count]))
   return (
-    <Group gap={6} align="flex-end" wrap="nowrap" style={{ height: 150 }}>
+    <Group gap={5} align="flex-end" wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
       {Array.from({ length: 10 }, (_, i) => i + 1).map((lvl) => {
-        const r = guideRatio(lvl, reach)
+        const r = all ? 1 : guideRatio(lvl, reach)
         const n = byLevel.get(lvl) ?? 0
         return (
-          <Stack key={lvl} gap={2} align="center" style={{ flex: 1, minWidth: 0 }}>
+          <Stack key={lvl} gap={1} align="center" style={{ flex: 1, minWidth: 0 }}>
             <Text fz={10} c="dimmed">{Math.round(r * 100)}%</Text>
             <Box style={{
-              width: '100%', height: 90, display: 'flex', alignItems: 'flex-end',
+              width: '100%', height: 54, display: 'flex', alignItems: 'flex-end',
               background: 'var(--mantine-color-default-hover)', borderRadius: 4,
             }}>
               <Box style={{
-                width: '100%', height: `${Math.max(2, r * 100)}%`, borderRadius: 4,
+                width: '100%', height: `${Math.max(3, r * 100)}%`, borderRadius: 4,
                 background: 'var(--mantine-color-yellow-filled)', transition: 'height 150ms',
               }} />
             </Box>
-            <Text fz={11} fw={500}>{lvl}</Text>
-            <Text fz={10} c={n ? undefined : 'dimmed'}>{n ? `${n} él.` : '—'}</Text>
+            <Text fz={11} fw={600} lh={1.2}>{lvl}</Text>
+            <Text fz={10} lh={1.1} c={n ? undefined : 'dimmed'}>{n ? `${n} él.` : '—'}</Text>
           </Stack>
         )
       })}
@@ -41,47 +42,46 @@ export default function GuidesBlock({ on, all, reach, levels, onChange }: {
   onChange: (v: { guides?: boolean; guides_all?: boolean; reach?: number }) => void
 }) {
   return (
-    <Card withBorder padding="md">
-      <Stack gap="sm">
-        <Group justify="space-between" wrap="nowrap" align="flex-start">
-          <Group gap="sm" wrap="nowrap" align="flex-start">
-            <ThemeIcon variant="light" color="yellow" size={34}><Lightbulb size={18} /></ThemeIcon>
-            <div>
-              <Text fw={600} size="sm">Inclure les guides pour les élèves en difficulté</Text>
-              <Text size="xs" c="dimmed">
-                Encadrés d'aide (fond jaune) imprimés progressivement selon le niveau de chaque
-                élève : plus il est en difficulté, plus ses exercices sont guidés. Un même guide
-                n'est imprimé qu'une fois par copie. Un élève très guidé peut recevoir un ou deux
-                exercices de moins.
-              </Text>
-            </div>
-          </Group>
-          <Switch size="md" color="yellow" checked={on} aria-label="Inclure les guides"
-            onChange={(e) => onChange({ guides: e.currentTarget.checked })} />
-        </Group>
-        <Collapse in={on}>
-          <Checkbox color="yellow" mt="xs" checked={all}
-            onChange={(e) => onChange({ guides_all: e.currentTarget.checked })}
-            label="Donner les guides à tous les élèves"
-            description="Tous les encadrés d'aide sont imprimés sur toutes les copies, quel que soit le niveau." />
-          <Collapse in={!all}>
-            <Group gap="md" align="center" wrap="nowrap" mt="md">
-              <Text size="sm" w={150} style={{ flexShrink: 0 }}>Jusqu'à quel niveau aider</Text>
-              <Slider style={{ flex: 1 }} color="yellow" value={reach}
-                onChange={(v) => onChange({ reach: v })} step={5} min={0} max={100}
-                label={(v) => `${v} %`}
-                marks={[0, 25, 50, 75, 100].map((value) => ({ value, label: `${value} %` }))} />
-              <Badge size="lg" variant="light" color="yellow" w={70}>{reach} %</Badge>
+    <Card withBorder padding="sm" radius="md">
+      <Group align="stretch" wrap="nowrap" gap="lg">
+        <Stack gap={8} style={{ flex: '0 1 46%', minWidth: 0 }}>
+          <Group justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
+            <Group gap="sm" wrap="nowrap" align="flex-start">
+              <ThemeIcon variant="light" color="yellow" size={30} radius="md"><Lightbulb size={16} /></ThemeIcon>
+              <div>
+                <Text fw={650} size="sm">Guides pour les élèves en difficulté</Text>
+                <Text size="xs" c="dimmed" lh={1.35}>
+                  Encadrés d’aide (fond jaune), plus nombreux pour les élèves les moins à l’aise.
+                  Un même guide n’est imprimé qu’une fois par copie.
+                </Text>
+              </div>
             </Group>
-            <Box mt="lg">
-              <GuideGradient reach={reach} levels={levels} />
-              <Text size="xs" c="dimmed" ta="center" mt={4}>
-                Part d'exercices guidés par niveau (1 → 10), et nombre d'élèves des classes choisies à ce niveau
-              </Text>
-            </Box>
-          </Collapse>
-        </Collapse>
-      </Stack>
+            <Switch size="md" color="yellow" checked={on} aria-label="Inclure les guides"
+              onChange={(e) => onChange({ guides: e.currentTarget.checked })} />
+          </Group>
+          {on && (
+            <>
+              <Checkbox size="xs" color="yellow" checked={all}
+                onChange={(e) => onChange({ guides_all: e.currentTarget.checked })}
+                label="Donner les guides à tous les élèves" />
+              <Group gap="sm" align="center" wrap="nowrap" style={{ opacity: all ? 0.4 : 1 }}>
+                <Text size="xs" style={{ flexShrink: 0 }}>Aider jusqu’à</Text>
+                <Slider style={{ flex: 1 }} size="sm" color="yellow" value={reach} disabled={all}
+                  onChange={(v) => onChange({ reach: v })} step={5} min={0} max={100}
+                  label={(v) => `${v} %`} marks={[0, 25, 50, 75, 100].map((value) => ({ value }))} />
+                <Badge variant="light" color="yellow" w={58}>{reach} %</Badge>
+              </Group>
+            </>
+          )}
+        </Stack>
+        <Box style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
+          opacity: on ? 1 : 0.35, borderLeft: '1px solid var(--mantine-color-default-border)', paddingLeft: 'var(--mantine-spacing-md)' }}>
+          <GuideGradient reach={reach} all={all} levels={levels} />
+          <Text fz={10} c="dimmed" ta="center" mt={2}>
+            Part d’exercices guidés par niveau (1 → 10) · élèves des classes choisies à ce niveau
+          </Text>
+        </Box>
+      </Group>
     </Card>
   )
 }

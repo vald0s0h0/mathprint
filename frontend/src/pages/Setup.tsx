@@ -59,7 +59,7 @@ export default function Setup({ onDone }: { onDone: () => void }) {
           <Title order={2}>Bienvenue sur Kiro & Nina</Title>
           <Text c="dimmed" size="sm">
             Premier démarrage : créez votre compte administrateur pour commencer.
-            C'est le seul écran de ce type — il disparaît une fois le compte créé.
+            C’est le seul écran de ce type — il disparaît une fois le compte créé.
           </Text>
           <TextInput label="E-mail" required value={email}
             onChange={(e) => setEmail(e.target.value)} />

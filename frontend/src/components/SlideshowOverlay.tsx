@@ -4,7 +4,7 @@
 // un cadre ; sa croix ✕ envoie `kn-slideshow-close` pour revenir à l'onglet Correction.
 import { useEffect, useRef, useState } from 'react'
 import { Button, Loader, Stack, Text } from '@mantine/core'
-import { ApiError, download, getToken } from '../api'
+import { authBlob, download } from '../api'
 
 export const slideshowUrl = (batchId: string) => `/api/scans/batches/${batchId}/slideshow.html`
 
@@ -22,16 +22,7 @@ export default function SlideshowOverlay({ batchId, onClose }: { batchId: string
     let url: string | null = null
     let cancelled = false
     setSrc(null); setError('')
-    const token = getToken()
-    fetch(slideshowUrl(batchId), { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then(async (res) => {
-        if (!res.ok) {
-          let msg = ''
-          try { msg = (await res.json())?.detail || '' } catch { /* corps non-JSON */ }
-          throw new ApiError(res.status, msg || `Erreur ${res.status}`)
-        }
-        return res.blob()
-      })
+    authBlob(slideshowUrl(batchId))
       .then((blob) => { if (cancelled) return; url = URL.createObjectURL(blob); setSrc(url) })
       .catch((e) => { if (!cancelled) setError((e as Error).message) })
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url) }

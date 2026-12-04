@@ -30,19 +30,6 @@ export const isGuideLine = (line: string) => (line || '').trimStart().startsWith
 export const guideBody = (line: string) =>
   (line || '').trimStart().slice(GUIDE_TOKEN.length).trim()
 
-/** Retire les encadrés guide (sujet « Ne pas inclure les guides »). */
-export const stripGuides = (text: string) =>
-  (text || '').split('\n').filter((ln) => !isGuideLine(ln)).join('\n')
-
-/** [lignes guide de TÊTE, reste] — l'encadré en tête d'une sous-question de
- *  composite s'affiche AVANT sa pastille « a. ». */
-export function splitLeadingGuides(text: string): [string, string] {
-  const lines = (text || '').split('\n')
-  let k = 0
-  while (k < lines.length && (isGuideLine(lines[k]) || !lines[k].trim())) k++
-  return [lines.slice(0, k).filter((ln) => ln.trim()).join('\n'), lines.slice(k).join('\n')]
-}
-
 // ------------------------------------------------------------------- gras
 // Seul balisage de CARACTÈRE admis. Non gourmand, et le contenu commence et
 // finit par un caractère visible : « **a** et **b** » fait deux gras, pas un

@@ -233,11 +233,11 @@ def _words(text: str) -> int:
 
 def normalize_leaf(part: dict) -> dict:
     """Question simple : QCM/grille par le normaliseur Multipass, relier ici."""
-    from app.services import indigo_multipass as mp
+    from app.services import indigo_check
     from app.services import statement as st
     rtype = str((part or {}).get("response_type") or "").strip()
     if rtype != "matching":
-        out = mp._normalize_leaf(part)
+        out = indigo_check._normalize_leaf(part)
         if "figure" in part:
             out["figure"] = part["figure"]
         _keep_symbolic_check(part, out)
@@ -247,7 +247,7 @@ def normalize_leaf(part: dict) -> dict:
     out["statement"] = st.repair_latex_control_chars(str(out.get("statement") or "").strip())
     out["left"] = [str(x).strip() for x in (out.get("left") or [])]
     out["right"] = [str(x).strip() for x in (out.get("right") or [])]
-    out["pairs"] = [[mp._as_int(p[0]), mp._as_int(p[1])] for p in (out.get("pairs") or [])
+    out["pairs"] = [[indigo_check._as_int(p[0]), indigo_check._as_int(p[1])] for p in (out.get("pairs") or [])
                     if isinstance(p, (list, tuple)) and len(p) == 2]
     return out
 
@@ -411,7 +411,7 @@ def variant_guides(variant: dict) -> list[str]:
 
 
 def _guide_problems(kind: str, variant: dict) -> tuple[list[str], list[str]]:
-    from app.services import indigo_multipass as mp
+    from app.services import indigo_check
     errors, warnings = [], []
     guides = variant_guides(variant)
     if kind == "facile" and not guides:
@@ -425,7 +425,7 @@ def _guide_problems(kind: str, variant: dict) -> tuple[list[str], list[str]]:
                           f"« {g[:60]} »")
         if _ANSWER_TOKEN_RE.search(g) or "{{figure}}" in g:
             errors.append(f"marqueur interdit dans un guide : « {g[:60]} »")
-        key = mp._plain(g)
+        key = indigo_check._plain(g)
         if key in seen:
             errors.append(f"guide répété dans l'exercice : « {g[:60]} »")
         seen.add(key)
@@ -437,15 +437,15 @@ def _guide_problems(kind: str, variant: dict) -> tuple[list[str], list[str]]:
 
 def _guide_leak(guide: str, variant: dict) -> str:
     """Le guide contient-il une bonne réponse (proposition juste, paire) ?"""
-    from app.services import indigo_multipass as mp
-    flat = mp._plain(guide)
+    from app.services import indigo_check
+    flat = indigo_check._plain(guide)
     for part in parts(variant):
         answers = []
         if part.get("response_type") in ("qcm_single", "qcm_multiple"):
             ch = part.get("choices") or []
             answers = [ch[i] for i in (part.get("correct") or []) if 0 <= i < len(ch)]
         for ans in answers:
-            a = mp._plain(ans)
+            a = indigo_check._plain(ans)
             if a and len(a) >= 1 and re.search(rf"(?<!\w){re.escape(a)}(?!\w)", flat):
                 return (f"le guide « {guide[:50]} » donne la bonne réponse « {ans} » : "
                         "il doit expliquer la démarche, jamais le résultat")
@@ -476,11 +476,11 @@ def _figure_coverage_problems(variant: dict, common_figure: dict | None) -> list
     L'inventaire d'une image reste à vérifier visuellement. On ne prétend pas
     déduire les tâches d'une image à partir de ses pixels ou de tous ses points.
     """
-    from app.services import indigo_multipass as mp
+    from app.services import indigo_check
     from app.services import statement as st
 
     def response_text(scopes):
-        return "\n".join(mp._plain(st.strip_guides(t)) for s in scopes for t in _texts(s))
+        return "\n".join(indigo_check._plain(st.strip_guides(t)) for s in scopes for t in _texts(s))
 
     scopes = parts(variant)
     bindings = [(common_figure, scopes, "figure commune")]
@@ -507,7 +507,7 @@ def _figure_coverage_problems(variant: dict, common_figure: dict | None) -> list
                        for t in (fig.get("spec") or {}).get("texts", []) if isinstance(t, dict)]
             items = list(dict.fromkeys([*items, *(f"Figure {m[1]}" for m in numbers if m)]))
         for item in items:
-            label = mp._plain(item)
+            label = indigo_check._plain(item)
             haystack = response_text([{"choices": candidates}]) if re.fullmatch(r"figure\s+\d+", label, re.I) and candidates else text
             if label and not re.search(rf"(?<!\w){re.escape(label)}(?!\w)", haystack, re.I):
                 problems.append(f"{where} : élément visible « {item} » sans question/réponse correspondante ; complète les réponses ou adapte la figure")
@@ -568,7 +568,6 @@ def validate(db, run: Path) -> tuple[Report, dict]:
     """Valide astra_output.json. Retourne (rapport, contrats validés par n°/niveau)."""
     from app.models import Competency
     from app.services import exercise_gen, indigo_check, scoring
-    from app.services import indigo_multipass as mp
     from app.services import statement as st
 
     payload = load_json(run / "payload.json")
@@ -677,7 +676,7 @@ def validate(db, run: Path) -> tuple[Report, dict]:
                 # les chercher seulement dans le contexte global du composite.
                 question_figs = any(q.get("figure") for q in parts(v)) if v["response_type"] == COMPOSITE else False
                 if has_fig or not question_figs:
-                    e_warn += [f"{label} : {n}" for n in mp._figure_notes(v, has_figure=has_fig)]
+                    e_warn += [f"{label} : {n}" for n in indigo_check._figure_notes(v, has_figure=has_fig)]
             if not probs and comp is not None:
                 raw = to_raw(v)
                 for j, (q, rp) in enumerate(zip(parts(v), (raw.get("answer") or {}).get("parts") or [])):
@@ -703,8 +702,8 @@ def validate(db, run: Path) -> tuple[Report, dict]:
                             probs.append(str(exc))
                     contracts.setdefault(num, {})[kind] = valid
             e_err += [f"{label} : {p}" for p in probs]
-        if len(normalized) == 2 and mp._family_key(normalized["base"]) == \
-                mp._family_key(normalized["facile"]):
+        if len(normalized) == 2 and indigo_check._family_key(normalized["base"]) == \
+                indigo_check._family_key(normalized["facile"]):
             e_err.append("Base et Facile sont identiques : la version Facile doit réellement "
                          "étayer (guides, découpage, données plus simples)")
         rep.exercises[num] = {"errors": e_err, "warnings": e_warn,

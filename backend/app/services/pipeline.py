@@ -10,6 +10,7 @@ Deux chemins :
   elles avaient été recadrées, pour exercer tout le chemin décisionnel (tiers A-E).
 """
 import hashlib
+import logging
 import math
 import os
 import tempfile
@@ -230,7 +231,6 @@ def _decide_and_store(db: Session, *, item: CopyItem, zone: ResponseZone,
     professeur, et le correcteur la réécrira en fin de lot — par paquets, une
     fois toutes les copies lues. Une panne du correcteur laisse donc la réponse
     au professeur, jamais sans note."""
-    expected, gpolicy = item.expected_json, item.grading_json
     resp = StudentResponse(copy_item_id=item.id, zone_id=zone.id,
                            selected_choices=selected or [], final_text=ocr_text,
                            selected_pairs=selected_pairs or [])
@@ -1018,6 +1018,10 @@ def _grade_with_llm(db: Session, queue: list, batch: ScanBatch) -> None:
     from . import diagnostic
     if diagnostic.run_api(db, batch.assessment_id, correlation_id=batch.id[:8]):
         db.commit()
+    # Moteur sur cette instance (le NAS) : la correction part seule en fond, une fois
+    # le lot sorti de la lecture (services.correction_job).
+    from . import correction_job
+    correction_job.wake(batch.assessment_id)
 
 
 # ----------------------------------------------- chemin sans scan (tests)
@@ -1290,7 +1294,7 @@ class FinalizeInProgress(RuntimeError):
 
 # Lots en cours de finalisation (API mono-processus). Sur le NAS, finaliser une
 # classe entière dure assez longtemps pour que les rafraîchissements de la page
-# Corrections (auto-réparation de `_batch_view`) en relancent une 2e en
+# Corrections (auto-réparation, aujourd'hui `finalize_reviewed_batches`) en relancent une 2e en
 # parallèle : double INSERT copy_results -> UniqueViolation, lot « bloqué »
 # alors que la 1re finalisation avait réussi.
 _FINALIZING: set[str] = set()
@@ -1311,6 +1315,33 @@ def finalize_batch(db: Session, batch: ScanBatch) -> dict:
     finally:
         with _FINALIZING_LOCK:
             _FINALIZING.discard(batch.id)
+
+
+def finalize_reviewed_batches(db: Session) -> int:
+    """Auto-réparation, dans la boucle de fond de la cascade OCR : un lot corrigé sans
+    revue à trancher ne reste jamais en attente d'un clic du professeur (halte « Valider
+    la correction » supprimée le 02/09). Faite jusqu'au 04/12 par la lecture du lot
+    (`_batch_view`) : un GET ne doit pas écrire."""
+    n = 0
+    candidates = (db.query(ScanBatch.id)
+                  .filter(ScanBatch.status.in_(("graded", "review_pending")),
+                          ScanBatch.error.is_(None)).all())
+    for (batch_id,) in candidates:
+        batch = db.get(ScanBatch, batch_id)
+        if batch is None or open_reviews(db, batch.assessment_id):
+            continue
+        try:
+            finalize_batch(db, batch)
+            n += 1
+        except FinalizeInProgress:
+            db.rollback()               # une requête du professeur finalise déjà
+        except Exception as e:
+            logging.getLogger(__name__).exception("finalisation automatique du lot %s", batch_id)
+            db.rollback()
+            batch = db.get(ScanBatch, batch_id)
+            batch.error = str(e)
+            db.commit()
+    return n
 
 
 def _finalize_batch(db: Session, batch: ScanBatch) -> dict:

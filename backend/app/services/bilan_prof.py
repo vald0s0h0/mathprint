@@ -29,7 +29,6 @@ from __future__ import annotations
 import html
 import io
 import logging
-import math
 import re
 import shutil
 import tempfile

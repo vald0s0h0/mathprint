@@ -26,7 +26,7 @@ _BACKEND = _HERE.parents[1] / "backend"
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_BACKEND))
 # l'app résout `sqlite:///./mathprint.db` relativement au CWD : on écrit dans la
-# MÊME base qu'elle (cf. agents/cli-exos/run.py)
+# MÊME base qu'elle
 os.chdir(_BACKEND)
 
 import astra                                    # noqa: E402

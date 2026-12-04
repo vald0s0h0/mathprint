@@ -125,9 +125,9 @@ def _deposit(world, *images):
 
 def _correct_all(world, batch, ratio=0.5):
     for review in scans_router.list_reviews(batch.id, None, world.db):
-        scans_router.resolve_review(review["review_id"],
-                                    scans_router.ResolveIn(action="set_ratio", ratio=ratio),
-                                    world.db, world.user)
+        scans_router.resolve_response(review["response_id"],
+                                      scans_router.ResolveIn(action="set_ratio", ratio=ratio),
+                                      world.db, world.user)
     pipeline.finalize_batch(world.db, batch)
     world.db.commit()
     world.db.refresh(batch)

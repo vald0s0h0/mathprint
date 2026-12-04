@@ -4,14 +4,34 @@
 // la correction entière (titre, absents) reste dans l'en-tête de la carte.
 import { useState } from 'react'
 import { Badge, Button, Group, Loader, Menu, Text, Tooltip } from '@mantine/core'
-import { CloudOff, Download, Eye, FileText, PenLine, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, CloudOff, Download, Eye, FileText, PenLine, PencilLine, Presentation, RefreshCw, Printer, ScanLine, Send, Trash2, Undo2 } from 'lucide-react'
 import { notifications } from '@mantine/notifications'
 import { openFile } from '../api'
 import ActionsMenu from './ActionsMenu'
-import AppreciationsModal from './AppreciationsModal'
+import { AppreciationsModal } from './lazyModals'
 import { LateConflictButton } from './LateJobs'
 import PrintButton from './PrintButton'
 import SegmentBar, { STEP_COUNT, type Segment } from './SegmentBar'
+
+type LlmJob = LotHandlers['llmJob']
+
+function llmLabel(job: LlmJob): string {
+  if (!job) return 'Correction en attente'
+  if (job.state === 'running') return 'Correction par l’IA en cours'
+  if (job.state === 'paused') return 'Correction par l’IA en pause'
+  return 'Correction par l’IA à venir'
+}
+
+function llmTooltip(job: LlmJob): string {
+  const tail = ' Aucune note n’est finale avant : vous pouvez aussi les corriger vous-même.'
+  if (!job) return 'Réponses rédigées en attente de la commande vague, lancée depuis le Mac.' + tail
+  if (job.state === 'running') return 'L’IA corrige ces réponses en arrière-plan ; le lot se met à jour seul.' + tail
+  if (job.state === 'paused') {
+    const at = job.until ? new Date(job.until).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''
+    return `L’IA est indisponible pour l’instant${at ? ` : reprise vers ${at}` : ''}.` + tail
+  }
+  return 'Ces réponses passent à l’IA dès qu’elle a fini le lot en cours.' + tail
+}
 
 export type LotStage =
   'awaiting' | 'processing' | 'error' | 'ocr_review' | 'review' | 'conflict' | 'ready'
@@ -36,11 +56,11 @@ export function macStateOf(o: OcrLocal | null | undefined): MacState | null {
 export function MacStatusButton({ ocr }: { ocr: OcrLocal }) {
   const state = macStateOf(ocr)
   const count = `${ocr.decided}/${ocr.total}`
-  const waiting = ocr.mode === 'shadow' ? 'OCRiser s\'ouvrira avec leurs propositions dès la fin.' : 'La correction reprendra seule dès la fin.'
+  const waiting = ocr.mode === 'shadow' ? 'OCRiser s’ouvrira avec leurs propositions dès la fin.' : 'La correction reprendra seule dès la fin.'
   const tip = state === 'mac_reading'
-    ? `Les moteurs locaux du Mac lisent les écritures (lecture libre puis avec contexte). ${waiting} Rien à faire : la lecture n'est pas interrompue.`
+    ? `Les moteurs locaux du Mac lisent les écritures (lecture libre puis avec contexte). ${waiting} Rien à faire : la lecture n’est pas interrompue.`
     : state === 'mac_offline'
-      ? `Le Mac n'a pas contacté le serveur depuis plus de 2 minutes (veille, réseau ?). La lecture reprendra à son retour, là où elle s'est arrêtée.`
+      ? `Le Mac n’a pas contacté le serveur depuis plus de 2 minutes (veille, réseau ?). La lecture reprendra à son retour, là où elle s’est arrêtée.`
       : `En attente du Mac depuis ${Math.round(ocr.waiting_hours ?? 0)} h (délai : ${ocr.timeout_hours ?? '?'} h).`
   const label = state === 'mac_reading' ? `Lecture sur le Mac ${count}`
     : state === 'mac_offline' ? `Mac hors ligne ${count}` : `Mac en retard ${count}`
@@ -110,6 +130,8 @@ export type LotHandlers = {
   pendingLlm?: number
   /** Réponses « correction en attente » de la commande vague (lot principal seulement). */
   pendingLlmQueued?: number
+  /** Correction par l’IA sur le serveur : en cours, en file ou en pause (null : vague manuelle). */
+  llmJob?: { state: 'running' | 'queued' | 'paused'; message?: string; until?: string } | null
   onPreview: () => void
   onOcr: () => void
   onCorrect: (scope: 'flagged' | 'all') => void
@@ -126,6 +148,10 @@ export type LotHandlers = {
   /** Diaporama de correction au tableau du sujet (lot principal seulement). */
   onSlideshow?: () => void
   onExportSlideshow?: () => void
+  /** Lot rangé (backend services.batch_archive), et ses commandes (lot principal seulement). */
+  archived?: boolean
+  onArchive?: () => void
+  onUnarchive?: () => void
 }
 
 // largeur de « 35 copies »
@@ -206,7 +232,7 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
           {/* OCRiser = intervention humaine (orange), une fois le Mac fini (ou en retard) */}
           {lot.stage === 'ocr_review' && !macBusy && (
             <Tooltip multiline maw={300} disabled={mac !== 'mac_overdue'}
-              label="Le Mac n'a pas fini : les propositions de ses moteurs manqueront pour les cases qu'il n'a pas lues.">
+              label="Le Mac n’a pas fini : les propositions de ses moteurs manqueront pour les cases qu’il n’a pas lues.">
               <Button size="xs" color="orange" leftSection={<ScanLine size={14} />} onClick={h.onOcr}
                 data-testid="ocr-open">
                 {lot.pendingOcr > 0 ? `OCRiser (${lot.pendingOcr})` : 'OCRiser : revoir et lancer la correction'}
@@ -219,9 +245,11 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             </Button>
           )}
           {lot.stage === 'review' && (h.pendingLlmQueued ?? 0) > 0 && (
-            <Tooltip multiline maw={300} label="Réponses rédigées en attente de la commande vague, lancée depuis le Mac. Aucune note n'est finale avant : vous pouvez aussi les corriger vous-même.">
-              <Badge size="lg" variant="light" color="gray" radius="sm" tt="none" data-testid="llm-queued">
-                Correction en attente ({h.pendingLlmQueued})
+            <Tooltip multiline maw={300} label={llmTooltip(h.llmJob)}>
+              <Badge size="lg" variant="light" color={h.llmJob?.state === 'paused' ? 'orange' : 'gray'}
+                radius="sm" tt="none" data-testid="llm-queued"
+                leftSection={h.llmJob && h.llmJob.state !== 'paused' ? <Loader size={12} color="gray" /> : undefined}>
+                {llmLabel(h.llmJob)} ({h.pendingLlmQueued})
               </Badge>
             </Tooltip>
           )}
@@ -232,19 +260,19 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             </Button>
           )}
           {ready && lot.overlayReady && lot.stale && (
-            <Tooltip label="Des corrections affinées ne sont pas encore sur l'overlay : régénérez-le avant d'imprimer">
+            <Tooltip label="Des corrections affinées ne sont pas encore sur l’overlay : régénérez-le avant d’imprimer">
               <Button size="xs" color="orange" leftSection={<RefreshCw size={14} />}
                 loading={lot.rebuilding} onClick={h.onRegenerate}>
-                Régénérer l'overlay
+                Régénérer l’overlay
               </Button>
             </Tooltip>
           )}
           {ready && lot.overlayReady && !lot.stale && !lot.printed && (
             <PrintButton assessmentId={h.assessmentId} file="correction_overlay.pdf"
-              wave={lot.wave} label="Imprimer l'overlay" />
+              wave={lot.wave} label="Imprimer l’overlay" />
           )}
           {ready && !lot.overlayReady && (
-            <Button size="xs" variant="light" loading disabled>Génération de l'overlay…</Button>
+            <Button size="xs" variant="light" loading disabled>Génération de l’overlay…</Button>
           )}
           {/* Étape « Distribué » à faire : son bouton, comme les autres étapes */}
           {distributable && (
@@ -256,7 +284,7 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
 
           {ready && lot.overlayReady && !lot.stale && lot.printed && (
             <PrintButton assessmentId={h.assessmentId} file="correction_overlay.pdf"
-              wave={lot.wave} label="Imprimer l'overlay" hiddenTrigger
+              wave={lot.wave} label="Imprimer l’overlay" hiddenTrigger
               open={reprintOpen} onOpenChange={setReprintOpen} />
           )}
           <ActionsMenu>
@@ -265,11 +293,11 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             )}
             {ready && lot.overlayReady && !lot.stale && lot.printed && (
               <Menu.Item leftSection={<Printer size={14} />} onClick={() => setReprintOpen(true)}>
-                Imprimer l'overlay
+                Imprimer l’overlay
               </Menu.Item>
             )}
             {ready && lot.overlayReady && !lot.distributed && !printExpected && (
-              <Tooltip position="left" label="Relire chaque copie avec son overlay et corriger une note en modifiant la réponse de l'élève">
+              <Tooltip position="left" label="Relire chaque copie avec son overlay et corriger une note en modifiant la réponse de l’élève">
                 <Menu.Item leftSection={<PencilLine size={14} />} onClick={h.onRefine}>
                   Affiner
                 </Menu.Item>
@@ -286,13 +314,13 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
             {ready && lot.overlayReady && lot.wave === 0 && (
               <Tooltip position="left" multiline maw={280}
                 label={lot.compteRendu
-                  ? 'Le compte rendu de l\'évaluation pour le professeur (PDF), avec les cartes des exercices à corriger en classe'
-                  : 'Pas encore de bilan : cochez « Compte rendu de l\'évaluation » dans Appréciations…'}>
+                  ? 'Le compte rendu de l’évaluation pour le professeur (PDF), avec les cartes des exercices à corriger en classe'
+                  : 'Pas encore de bilan : cochez « Compte rendu de l’évaluation » dans Appréciations…'}>
                 <Menu.Item leftSection={<FileText size={14} />} disabled={!lot.compteRendu}
                   data-testid="lot-bilan"
                   onClick={() => openFile(`/api/assessments/${h.assessmentId}/files/bilan_classe.pdf`)
                     .catch((e) => notifications.show({ color: 'red', message: (e as Error).message }))}>
-                  Bilan de l'évaluation
+                  Bilan de l’évaluation
                 </Menu.Item>
               </Tooltip>
             )}
@@ -328,7 +356,7 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
               </Tooltip>
             )}
             {lot.stage === 'ocr_review' && macBusy && (
-              <Tooltip position="left" multiline maw={280} label="Ouvrir OCRiser tout de suite, sans les propositions des moteurs du Mac pour les cases qu'il n'a pas encore lues. La lecture du Mac continue.">
+              <Tooltip position="left" multiline maw={280} label="Ouvrir OCRiser tout de suite, sans les propositions des moteurs du Mac pour les cases qu’il n’a pas encore lues. La lecture du Mac continue.">
                 <Menu.Item leftSection={<ScanLine size={14} />} onClick={h.onOcr}>
                   OCRiser sans attendre le Mac
                 </Menu.Item>
@@ -347,6 +375,18 @@ export default function ScanLotRow({ lot, h }: { lot: Lot; h: LotHandlers }) {
                   Relancer l’IA ({h.pendingLlm})
                 </Menu.Item>
               </Tooltip>
+            )}
+            {h.onArchive && !h.archived && lot.stage !== 'processing' && (
+              <Tooltip position="left" multiline maw={280} label="Ranger cette correction : elle quitte Corrections et le tableau de bord, rien n’est effacé. Un lot distribué et intouché depuis 2 semaines est archivé automatiquement.">
+                <Menu.Item leftSection={<Archive size={14} />} onClick={h.onArchive} data-testid="lot-archive">
+                  Archiver
+                </Menu.Item>
+              </Tooltip>
+            )}
+            {h.onUnarchive && h.archived && (
+              <Menu.Item leftSection={<ArchiveRestore size={14} />} onClick={h.onUnarchive} data-testid="lot-unarchive">
+                Désarchiver
+              </Menu.Item>
             )}
             {h.onReset && lot.stage !== 'processing' && (
               <Tooltip position="left" label="Effacer cette correction et re-scanner depuis zéro">

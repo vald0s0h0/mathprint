@@ -3,9 +3,8 @@
 La vraie exigence : supprimer un sujet (ou une correction) doit emporter TOUT
 ce qui en dérive — copies, résultats consolidés, scans, overlays — sans laisser
 une seule ligne pointant vers un parent disparu. On le prouve sur un sujet
-réellement corrigé de bout en bout (le graphe le plus complet), d'où le besoin
-du vrai manuel 5.pdf (création Gemini ancrée dans ses pages, cf. test_scoring).
-Les tests de find_orphans/purge_orphans purs, eux, tournent sans manuel.
+réellement corrigé de bout en bout (le graphe le plus complet) : copies posées
+à la main, lues par le chemin mock, corrigées, finalisées.
 """
 import sys
 from datetime import datetime, timezone
@@ -24,16 +23,13 @@ from app.models import (
     CopyResult, FileObject, GradingDecision, ManualReview, OcrCrop, OcrDecision,
     OcrEngineRead, OcrJob, ResponseZone, SchoolClass, ScanBatch, ScannedPage, Student,
 )
-from app.services import data_admin, generation, pipeline
-
-MANUAL_PATH = Path(__file__).resolve().parents[1] / "app" / "data" / "manuals" / "5.pdf"
-needs_manual = pytest.mark.skipif(not MANUAL_PATH.exists(), reason="manuel 5.pdf absent")
+from app.models import DocumentPage
+from app.services import data_admin, exercise_gen, pipeline
 
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(settings, "sesamaths_manuals", {"5e": str(MANUAL_PATH)})
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
@@ -45,22 +41,31 @@ def _seed_finalized(db) -> Assessment:
     """Un sujet 5e corrigé et finalisé (donc avec résultats consolidés)."""
     fw = CompetencyFramework(grade_level="5e", name="Test 5e")
     db.add(fw); db.flush()
-    for short_id, label, order in [("A1.1", "Automatismes", 0),
-                                   ("A1.2", "Divisions euclidiennes", 1)]:
-        db.add(Competency(framework_id=fw.id, code=short_id, short_id=short_id,
-                          label=label, domain_code="A", domain_name="Nombres et calculs",
-                          chapter_code="A1", chapter_name="Opérations", order_index=order))
-    comps = db.query(Competency).all()
+    comp = Competency(framework_id=fw.id, code="A1.1", short_id="A1.1", label="Automatismes",
+                      domain_code="A", domain_name="Nombres et calculs",
+                      chapter_code="A1", chapter_name="Opérations", order_index=0)
+    db.add(comp); db.flush()
+    catalog = exercise_gen.ensure_catalog_ref(db, comp)
     cls = SchoolClass(name="5eD", grade_level="5e"); db.add(cls); db.flush()
-    for i in range(2):
-        db.add(Student(class_id=cls.id, name=f"T E{i}", order_index=i,
-                       llm_pseudonym=f"E{i}", active=True))
     a = Assessment(class_id=cls.id, type="control", title="Sujet", pages_target=1,
                    personalization_mode="common", note_base=20)
-    a.blueprint_json = {"competency_ids": [c.id for c in comps], "exercise_source": "gemini"}
-    db.add(a); db.commit()
-
-    generation.generate_assessment_job(db, a, job=None, font_size=9)
+    a.blueprint_json = {"competency_ids": [comp.id], "exercise_source": "bank"}
+    db.add(a); db.flush()
+    for i in range(2):
+        stu = Student(class_id=cls.id, name=f"T E{i}", order_index=i,
+                      llm_pseudonym=f"E{i}", active=True)
+        db.add(stu); db.flush()
+        copy = Copy(assessment_id=a.id, student_id=stu.id, status="printed")
+        db.add(copy); db.flush()
+        page = DocumentPage(copy_id=copy.id, page_no=1)
+        db.add(page); db.flush()
+        item = CopyItem(copy_id=copy.id, catalog_id=catalog.id, sequence=1, difficulty=3,
+                        response_type="manual_drawing", statement="Trace la figure.",
+                        correction="figure correcte", expected_json={"type": "manual"},
+                        grading_json={"comparator": "manual", "max_score": 1, "bareme_points": 1.5})
+        db.add(item); db.flush()
+        db.add(ResponseZone(page_id=page.id, item_id=item.id, type="drawing",
+                            x_pt=50, y_pt=50, w_pt=100, h_pt=60, meta_json={}))
     db.commit()
     batch = ScanBatch(assessment_id=a.id); db.add(batch); db.commit()
     pipeline.process_batch(db, batch)
@@ -77,7 +82,6 @@ def _seed_finalized(db) -> Assessment:
     return a
 
 
-@needs_manual
 def test_delete_assessment_leaves_no_orphans(db):
     a = _seed_finalized(db)
     assert db.query(CopyResult).filter_by(assessment_id=a.id).count() == 2   # consolidé
@@ -97,7 +101,6 @@ def test_delete_assessment_leaves_no_orphans(db):
     assert data_admin.find_orphans(db) == []
 
 
-@needs_manual
 def test_delete_correction_drops_consolidated_results_without_orphans(db):
     a = _seed_finalized(db)
     batch = db.query(ScanBatch).filter_by(assessment_id=a.id).first()
@@ -114,7 +117,7 @@ def test_delete_correction_drops_consolidated_results_without_orphans(db):
     assert data_admin.find_orphans(db) == []
 
 
-# --------------------------------------------- find/purge orphans (sans manuel)
+# ---------------------------------------------------------- find/purge orphans
 
 def _plain_db():
     engine = create_engine("sqlite:///:memory:")

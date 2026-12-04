@@ -5,6 +5,7 @@ import { Alert, Badge, Card, Code, Group, Loader, Select, Stack, Table, Text, Ti
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import SettingsSection from '../components/SettingsSection'
+import { count } from '../utils/plural'
 
 type Wilson = { n: number; k: number; rate: number | null; low: number | null; high: number | null }
 type GoClass = {
@@ -73,13 +74,13 @@ export default function OcrReport() {
       {rep && <>
         {rep.waiting.waiting > 0 && (
           <Alert color={rep.waiting.over_timeout ? 'orange' : 'blue'} title="Lots en attente du Mac">
-            {rep.waiting.waiting} lot(s), le plus ancien depuis {rep.waiting.oldest_hours} h
+            {count(rep.waiting.waiting, 'lot(s)')}, le plus ancien depuis {rep.waiting.oldest_hours} h
             {rep.waiting.over_timeout ? ` (${rep.waiting.over_timeout} au-delà de ${rep.waiting.timeout_hours} h : « Lire avec Mathpix » est proposé sur le lot)` : ''}.
           </Alert>
         )}
         <SettingsSection title={`Erreurs passées en automatique : ${rep.auto_errors.count}`}
           tone={rep.auto_errors.count ? 'danger' : 'default'}
-          description="Décision automatique que le professeur a corrigée ensuite. C'est la mesure qui compte : l'objectif est zéro."
+          description="Décision automatique que le professeur a corrigée ensuite. C’est la mesure qui compte : l’objectif est zéro."
           badge={<Badge variant="light" color="gray">mode {rep.settings.mode}</Badge>}>
           {rep.auto_errors.items.length === 0 ? <Text size="sm" c="dimmed">Aucune erreur automatique constatée.</Text> : (
             <Table fz="xs" withRowBorders>
@@ -119,7 +120,7 @@ export default function OcrReport() {
           </Table>
         </SettingsSection>
 
-        <SettingsSection title="Moteurs" description="Exactitude contre la vérité du professeur (intervalle de Wilson), latence, apport marginal sur l'échantillon complet.">
+        <SettingsSection title="Moteurs" description="Exactitude contre la vérité du professeur (intervalle de Wilson), latence, apport marginal sur l’échantillon complet.">
           <Table fz="xs" withRowBorders>
             <Table.Thead><Table.Tr><Table.Th>Classe</Table.Th><Table.Th>Moteur</Table.Th><Table.Th>Lectures</Table.Th><Table.Th>Illisible</Table.Th>
               <Table.Th>Exactitude</Table.Th><Table.Th>p50 / p95</Table.Th><Table.Th>Changerait si retiré</Table.Th></Table.Tr></Table.Thead>
@@ -142,12 +143,12 @@ export default function OcrReport() {
         </SettingsSection>
 
         <SettingsSection title="Le contexte améliore-t-il la lecture ?"
-          description="Moteurs qui lisent deux fois (image seule, puis avec l'énoncé et la réponse attendue), sur les découpes relues par le professeur. « Recopie » : le passage avec contexte écrit la réponse attendue alors que l'élève a écrit autre chose — ce biais ne vote jamais seul (garde-fou).">
+          description="Moteurs qui lisent deux fois (image seule, puis avec l’énoncé et la réponse attendue), sur les découpes relues par le professeur. « Recopie » : le passage avec contexte écrit la réponse attendue alors que l’élève a écrit autre chose — ce biais ne vote jamais seul (garde-fou).">
           {!rep.context_gain || Object.keys(rep.context_gain.engines).length === 0
             ? <Text size="sm" c="dimmed">Pas encore de découpe relue par le professeur avec les deux passages.</Text> : (
             <Table fz="xs" withRowBorders>
               <Table.Thead><Table.Tr><Table.Th>Moteur</Table.Th><Table.Th>Découpes</Table.Th><Table.Th>Exactitude libre</Table.Th>
-                <Table.Th>Avec contexte</Table.Th><Table.Th>Réparées</Table.Th><Table.Th>Cassées</Table.Th><Table.Th>Recopie l'attendu</Table.Th></Table.Tr></Table.Thead>
+                <Table.Th>Avec contexte</Table.Th><Table.Th>Réparées</Table.Th><Table.Th>Cassées</Table.Th><Table.Th>Recopie l’attendu</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>{Object.entries(rep.context_gain.engines).map(([eng, g]) => (
                 <Table.Tr key={eng}><Table.Td>{eng}</Table.Td><Table.Td>{g.crops}</Table.Td>
                   <Table.Td>{pct(g.free_accuracy.rate)}</Table.Td>
@@ -170,9 +171,9 @@ export default function OcrReport() {
         </SettingsSection>
 
         <SettingsSection title="Quelle pile retenir ?"
-          description="Chaque combinaison de sources (passage libre « moteur », passage avec contexte « moteur+ctx ») rejouée par la fusion complète sur l'échantillon complet relu par le professeur. Les plus sûres d'abord (borne haute de l'erreur automatique), puis les plus automatiques. « Proposée » : la bonne lecture figure parmi les propositions de la pile.">
+          description="Chaque combinaison de sources (passage libre « moteur », passage avec contexte « moteur+ctx ») rejouée par la fusion complète sur l’échantillon complet relu par le professeur. Les plus sûres d’abord (borne haute de l’erreur automatique), puis les plus automatiques. « Proposée » : la bonne lecture figure parmi les propositions de la pile.">
           {!rep.stacks || rep.stacks.stacks.length === 0
-            ? <Text size="sm" c="dimmed">Pas encore de découpe de l'échantillon complet relue par le professeur.</Text> : (
+            ? <Text size="sm" c="dimmed">Pas encore de découpe de l’échantillon complet relue par le professeur.</Text> : (
             <Table fz="xs" withRowBorders>
               <Table.Thead><Table.Tr><Table.Th>Pile</Table.Th><Table.Th>Découpes</Table.Th><Table.Th>Automatiques</Table.Th>
                 <Table.Th>Erreurs auto</Table.Th><Table.Th>Borne haute</Table.Th><Table.Th>Bonne lecture proposée</Table.Th></Table.Tr></Table.Thead>

@@ -42,10 +42,7 @@ jobs:
           filters: |
             api:
               - 'backend/**'
-              # les prompts LLM sont embarqués dans l'image (cf. job api) :
-              # les éditer doit donc reconstruire l'API, sinon la modification
-              # ne quitte jamais la machine de développement
-              - 'prompts/**'
+              - 'agents/forge/**'
             web:
               - 'frontend/**'
 
@@ -80,13 +77,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Les prompts LLM vivent à la RACINE du dépôt (édition à chaud en dev),
-      # hors du contexte de build `./backend`. On les y recopie pour qu'ils
-      # partent dans l'image : sans eux, une instance déployée ne peut fabriquer
-      # aucun exercice (PromptNotFound au premier appel LLM). Le dossier
-      # éditable reste prioritaire à l'exécution, cf. services/prompts.py.
-      - name: Embarquer les prompts dans le contexte de build
-        run: cp -R prompts backend/app/data/prompts
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -96,6 +86,8 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ./backend
+          build-contexts: |
+            forge=./agents/forge
           push: true
           build-args: |
             GIT_SHA=${{ needs.meta.outputs.sha }}

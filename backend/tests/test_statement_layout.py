@@ -26,38 +26,6 @@ WIDTH = COL_W - 2 * CARD_PAD
 
 # ------------------------------------------------------------- le prompt
 
-def _contract() -> str:
-    return exercise_gen.format_contract("INTRO")
-
-
-def test_the_shared_contract_demands_line_breaks():
-    """Les deux pipelines (création Gemini, adaptation Sésamaths) lisent le
-    MÊME contrat, et c'est `statement.normalize` — partagée elle aussi — qui le
-    fait respecter. Un prompt qui ne demanderait pas les sauts produirait des
-    énoncés d'un seul tenant que rien ne peut recouper après coup."""
-    contract = _contract()
-    assert "MISE EN LIGNE DE L'ÉNONCÉ (obligatoire)" in contract
-    assert "\\n dans le JSON" in contract
-    assert "une donnée par ligne" in contract
-    # la règle des sous-questions est explicite et sans échappatoire
-    assert "avant CHAQUE sous-question a., b., c. — sans exception" in contract
-    # ...et montrée sur l'énoncé exact du rapport de bug
-    assert "Un randonneur parcourt un sentier de grande randonnée en quatre jours" in contract
-
-
-def test_the_shared_contract_teaches_how_to_word_a_blank_sentence():
-    """« Le nombre de plaques qu'il peut remplir est de (...) » n'est pas clair ;
-    « Le boulanger peut remplir (...) plaques » l'est. Une règle de LANGUE : le
-    validateur ne peut pas la vérifier, seuls les exemples la portent."""
-    contract = _contract()
-    assert "RÉDACTION DES PHRASES À TROUS" in contract
-    assert "Le boulanger peut remplir {{blank}} plaques de cuisson." in contract
-    assert "Il restera {{blank}} croissant(s) sur la dernière plaque." in contract
-    assert "Il doit utiliser au minimum {{blank}} plaques pour cuire tous les croissants." in contract
-    # la tournure à bannir est nommée, pas seulement montrée
-    assert "jamais une périphrase construite autour de « Le nombre de… est de »" in contract
-
-
 # --------------------------------------------------- validation -> banque
 
 def _validated(statement_text: str, **over) -> dict | None:

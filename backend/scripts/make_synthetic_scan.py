@@ -12,12 +12,11 @@ import sys
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import settings                       # noqa: E402
 from app.services import worker_cv                    # noqa: E402
-from app.services.worker_cv import DPI, SCALE, pt_to_px  # noqa: E402
+from app.services.worker_cv import DPI, pt_to_px  # noqa: E402
 
 INK = (120, 40, 20)  # BGR ~ bleu foncé stylo
 

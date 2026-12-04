@@ -245,11 +245,6 @@ def compile_pdf(body: str, binary: str) -> bytes:
         return pdf.read_bytes()
 
 
-def compile_png(body: str, binary: str) -> bytes:
-    """PDF puis PNG à 300 dpi (taille physique portée par les métadonnées)."""
-    return rasterize(compile_pdf(body, binary))
-
-
 def rasterize(data: bytes) -> bytes:
     import fitz
     from PIL import Image

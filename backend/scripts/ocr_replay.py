@@ -37,7 +37,7 @@ def main() -> int:
     a = ap.parse_args()
     from app.db import SessionLocal
     from app.models import OcrCrop
-    from app.services import ocr_analysis, ocr_queue, runtime_settings as rs
+    from app.services import ocr_analysis, ocr_queue
     db = SessionLocal()
     try:
         since = parse_since(a.since)

@@ -100,7 +100,7 @@ export default function OcrEngineSettings({ system, onSaved }: { system: Values;
   return (
     <SettingsSection title="Lecture OCR multicouche"
       badge={<Badge variant="light" color={mode === 'cascade' ? 'orange' : 'gray'}>{mode}</Badge>}
-      description="Plusieurs moteurs locaux lisent chaque découpe, un consensus déterministe décide, Mathpix n'intervient qu'en dernier recours. En mode ombre, rien ne change pour les notes : la lecture locale est seulement enregistrée et comparée.">
+      description="Plusieurs moteurs locaux lisent chaque découpe, un consensus déterministe décide, Mathpix n’intervient qu’en dernier recours. En mode ombre, rien ne change pour les notes : la lecture locale est seulement enregistrée et comparée.">
       <Stack>
         <Select label="Mode" data={MODES} value={mode} onChange={(x) => setMode(x ?? 'mathpix')}
           allowDeselect={false} maw={420}
@@ -117,19 +117,19 @@ export default function OcrEngineSettings({ system, onSaved }: { system: Values;
           <NumberInput label="Échantillon complet" suffix=" %" min={0} max={100} w={170}
             description="Découpes lues par tous les moteurs après la décision, pour la mesure seulement."
             value={sample} onChange={setSample} />
-          <NumberInput label="Confiance écrite à l'accord" suffix=" %" min={0} max={100} w={210}
-            description="Confiance inscrite quand les moteurs s'accordent (sert au calcul des notes)."
+          <NumberInput label="Confiance écrite à l’accord" suffix=" %" min={0} max={100} w={210}
+            description="Confiance inscrite quand les moteurs s’accordent (sert au calcul des notes)."
             value={accept} onChange={setAccept} />
           <NumberInput label="Marge de score" suffix=" nats" min={0} max={50} step={0.5} w={160}
-            description="Écart minimal entre deux scores pour trancher. Plus haut : moins d'automatique, moins d'erreurs."
+            description="Écart minimal entre deux scores pour trancher. Plus haut : moins d’automatique, moins d’erreurs."
             value={margin} onChange={setMargin} />
-          <NumberInput label="Bail d'une tâche" suffix=" min" min={1} w={150}
-            description="Durée de réservation d'une tâche par le Mac, avant reprise si le Mac s'arrête."
+          <NumberInput label="Bail d’une tâche" suffix=" min" min={1} w={150}
+            description="Durée de réservation d’une tâche par le Mac, avant reprise si le Mac s’arrête."
             value={lease} onChange={setLease} />
         </Group>
-        <Switch label="Second passage avec le contexte de l'exercice" checked={contextPass}
+        <Switch label="Second passage avec le contexte de l’exercice" checked={contextPass}
           onChange={(e) => setContextPass(e.currentTarget.checked)}
-          description="Chaque moteur qui le peut (plan : context_engines) relit la découpe avec l'énoncé et la réponse attendue, dans la même vague que sa lecture libre. Ce que le contexte souffle ne compte que si un moteur l'a aussi lu sans contexte, ou si Mathpix le confirme." />
+          description="Chaque moteur qui le peut (plan : context_engines) relit la découpe avec l’énoncé et la réponse attendue, dans la même vague que sa lecture libre. Ce que le contexte souffle ne compte que si un moteur l’a aussi lu sans contexte, ou si Mathpix le confirme." />
         <Group align="flex-end">
           <Switch label="Planches Mathpix" checked={montage} onChange={(e) => setMontage(e.currentTarget.checked)}
             description="Plusieurs découpes sur une même image Mathpix (moins cher, mais risque de fusion)." />
@@ -139,14 +139,14 @@ export default function OcrEngineSettings({ system, onSaved }: { system: Values;
             description="Une planche partie après ce délai, même incomplète." />
         </Group>
         <Text size="xs" c="dimmed">
-          Laisser les planches désactivées tant que le banc n'a pas montré 0 écart avec la lecture unitaire.
+          Laisser les planches désactivées tant que le banc n’a pas montré 0 écart avec la lecture unitaire.
         </Text>
         <Textarea label="Plan des moteurs (JSON)" autosize minRows={6} maxRows={18}
           description="Par classe de zone : moteurs qui lisent, qui décident, qui observent seulement, et familles corrélées. Ne pas modifier sans banc."
           styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
           value={plan} onChange={(e) => setPlan(e.currentTarget.value)} />
         <Textarea label="Seuils par moteur (JSON)" autosize minRows={4} maxRows={14}
-          description="Confiance minimale par moteur pour qu'une lecture compte."
+          description="Confiance minimale par moteur pour qu’une lecture compte."
           styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
           value={thresholds} onChange={(e) => setThresholds(e.currentTarget.value)} />
         <Group>
@@ -156,7 +156,7 @@ export default function OcrEngineSettings({ system, onSaved }: { system: Values;
           <Group gap="sm">
             <Text size="sm" fw={600}>Jeton du worker (Mac)</Text>
             <Badge variant="light" color={tokenInfo?.value ? 'green' : 'gray'}>
-              {tokenInfo?.value ? `défini (${tokenInfo.source === 'env' ? 'variable d\'environnement' : 'réglage'})` : 'absent : API du worker fermée'}
+              {tokenInfo?.value ? `défini (${tokenInfo.source === 'env' ? 'variable d’environnement' : 'réglage'})` : 'absent : API du worker fermée'}
             </Badge>
             <Button size="xs" variant="light" onClick={generateToken}
               disabled={tokenInfo?.source === 'env'}>{tokenInfo?.value ? 'Régénérer' : 'Générer'}</Button>

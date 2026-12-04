@@ -14,9 +14,8 @@ from ..config import settings
 from ..db import get_db
 from ..deps import current_user
 from ..models import (
-    Assessment, Competency, CompetencyFramework, Copy, ExerciseCatalog,
-    GeneratedExercise, ScanBatch, SchoolClass, Student,
-    StudentCompetencyState, ClassTeaching, TeachingGroup, AuditLog, User,
+    Assessment, Competency, CompetencyFramework, Copy, GeneratedExercise, ScanBatch, SchoolClass, Student,
+    StudentCompetencyState, ClassTeaching, AuditLog, User,
 )
 from ..services import (
     data_admin, exercise_gen, generation, job_worker, manual_subject, scoring,
@@ -112,11 +111,21 @@ def _has_correction(a: Assessment, scan_batch: ScanBatch | None) -> bool:
 @router.get("")
 def list_assessments(db: Session = Depends(get_db)):
     out = []
-    for a in db.query(Assessment).order_by(Assessment.created_at.desc()).all():
-        cls = db.get(SchoolClass, a.class_id)
+    assessments = db.query(Assessment).order_by(Assessment.created_at.desc()).all()
+    # Liste interrogée toutes les 4 s (Sujets) et 10 s (Dashboard) : classes et lots en
+    # deux requêtes groupées, pas deux requêtes par sujet. Premier lot par sujet, comme
+    # le `.first()` d'avant.
+    ids = [a.id for a in assessments]
+    classes = {c.id: c for c in db.query(SchoolClass).filter(
+        SchoolClass.id.in_({a.class_id for a in assessments}))} if ids else {}
+    batches: dict[str, ScanBatch] = {}
+    for b in (db.query(ScanBatch).filter(ScanBatch.assessment_id.in_(ids)).all() if ids else []):
+        batches.setdefault(b.assessment_id, b)
+    for a in assessments:
+        cls = classes.get(a.class_id)
         if cls and cls.archived_at is not None:
             continue  # classes archivées : aucune trace
-        scan_batch = db.query(ScanBatch).filter_by(assessment_id=a.id).first()
+        scan_batch = batches.get(a.id)
         out.append({"id": a.id, "title": a.title, "type": a.type, "status": a.status,
                     "class_name": cls.name if cls else "?",
                     "class_id": a.class_id, "subject_id": a.subject_id,
@@ -211,59 +220,6 @@ def patch_assessment(assessment_id: str, body: AssessmentPatch, db: Session = De
         a.blueprint_json = {**(a.blueprint_json or {}), "guides": body.guides}
     db.commit()
     return {"ok": True}
-
-
-@router.get("/exercises")
-def list_exercises(grade_level: str | None = None, search: str | None = None,
-                   provider: str | None = None, limit: int = 200,
-                   db: Session = Depends(get_db)):
-    q = db.query(ExerciseCatalog)
-    if grade_level:
-        q = q.filter_by(grade_level=grade_level)
-    if provider:
-        q = q.filter_by(provider=provider)
-    if search:
-        q = q.filter(ExerciseCatalog.title.ilike(f"%{search}%"))
-    return [{"id": e.id, "title": e.title, "difficulty": e.difficulty,
-             "response_type": e.response_type, "grade_level": e.grade_level,
-             "provider": e.provider, "provider_ref": e.provider_ref,
-             "automation_tier": e.automation_tier} for e in q.limit(limit).all()]
-
-
-class PrepareAiIn(BaseModel):
-    competency_id: str
-
-
-@router.post("/exercises/ai-prepare")
-def prepare_ai_exercise(body: PrepareAiIn, db: Session = Depends(get_db)):
-    """Crée (ou retrouve) l'entrée catalogue « exercice IA » d'une compétence
-    et amorce sa banque au niveau standard, pour préchauffage manuel — la
-    génération réelle d'un sujet passe par le worker de fond (job_worker),
-    pas par cet endpoint."""
-    from ..services import exercise_gen
-
-    comp = db.get(Competency, body.competency_id)
-    if not comp:
-        raise HTTPException(404, "Compétence inconnue")
-    row = exercise_gen.ensure_catalog_ref(db, comp)
-    try:
-        bank = exercise_gen.ensure_bank(db, comp, level=3)
-    except Exception as e:
-        db.commit()
-        raise HTTPException(502, f"Banque IA indisponible : {e}")
-    db.commit()
-    return {"id": row.id, "title": row.title, "bank_level3": len(bank)}
-
-
-@router.get("/exercises/ai-bank/{competency_id}")
-def ai_bank_status(competency_id: str, db: Session = Depends(get_db)):
-    from ..models import GeneratedExercise
-    rows = db.query(GeneratedExercise).filter_by(
-        competency_id=competency_id, status="active").all()
-    by_level = {lv: 0 for lv in range(1, 6)}
-    for r in rows:
-        by_level[r.difficulty_level] = by_level.get(r.difficulty_level, 0) + 1
-    return {"competency_id": competency_id, "by_level": by_level, "total": len(rows)}
 
 
 @router.get("/manual/pool")
@@ -553,10 +509,12 @@ def delete_assessment(assessment_id: str, db: Session = Depends(get_db)):
 @router.get("/competency-matrix")
 def competency_matrix(grade_level: str, db: Session = Depends(get_db),
                       class_id: str | None = None, subject_id: str = "math",
-                      group_id: str | None = None, framework_id: str | None = None):
+                      group_id: str | None = None, framework_id: str | None = None,
+                      sans_indigo: bool = False):
     """Tableau complet des compétences du niveau (même hiérarchie/ordre que
     l'onglet Compétences), une colonne de maîtrise moyenne par classe du
-    niveau — alimente l'étape Exercices de l'assistant sujet."""
+    niveau — alimente l'étape Exercices de l'assistant sujet. `sans_indigo` :
+    l'assistant de sujets ne compte pas les cartes d'Indigo, qu'il n'utilise pas."""
     classes = (db.query(SchoolClass)
                .filter_by(grade_level=grade_level)
                .filter(SchoolClass.archived_at.is_(None)).all())
@@ -602,7 +560,7 @@ def competency_matrix(grade_level: str, db: Session = Depends(get_db),
 
     # Ce que la banque contient pour chaque compétence (exercices) et chaque
     # chapitre (problèmes) : l'assistant grise ce qui ne produirait rien.
-    from ..services.gemini_gen import FILLER_KIND
+    from ..services.exercise_gen import FILLER_KIND
     ex_count: dict[str, int] = {}
     pb_count: dict[str, int] = {}
     comp_chapter = {c.id: c.chapter_code for c in rows}
@@ -610,7 +568,8 @@ def competency_matrix(grade_level: str, db: Session = Depends(get_db),
         bank = (db.query(GeneratedExercise.competency_id, GeneratedExercise.kind)
                 .filter(GeneratedExercise.competency_id.in_(comp_chapter.keys()),
                         GeneratedExercise.status == "active",
-                        GeneratedExercise.kind != FILLER_KIND).all())
+                        GeneratedExercise.kind != FILLER_KIND,
+                        *((GeneratedExercise.source != "indigo",) if sans_indigo else ())).all())
         for comp_id, kind in bank:
             if kind == "probleme":
                 ch = comp_chapter.get(comp_id) or ""
@@ -694,16 +653,6 @@ def list_copies(assessment_id: str, db: Session = Depends(get_db)):
                     "status": c.status, "pages": c.total_pages, "seed": c.seed})
     out.sort(key=lambda copy: copy["student_order"])
     return out
-
-
-@router.post("/{assessment_id}/copies/{copy_id}/absent")
-def mark_absent(assessment_id: str, copy_id: str, db: Session = Depends(get_db)):
-    c = db.get(Copy, copy_id)
-    if not c or c.assessment_id != assessment_id:
-        raise HTTPException(404)
-    c.status = "absent"  # jamais pénalisé (infos complémentaires)
-    db.commit()
-    return {"ok": True}
 
 
 @router.get("/{assessment_id}/preview")

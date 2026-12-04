@@ -101,7 +101,7 @@ def _can_use_connector(db, connector, user):
 def _assert_profile_access(db: Session, profile: Printer | None, user: User):
     connector = _connector_for_profile(db, profile)
     if user.role == "teacher" and not connector:
-        raise HTTPException(403, "Imprimante du centre réservée à l’équipe Kironina")
+        raise HTTPException(403, "Imprimante du centre réservée à l’équipe Kiro & Nina")
     if connector and not _can_use_connector(db, connector, user):
         raise HTTPException(404, "Imprimante inconnue")
 
@@ -638,7 +638,7 @@ def print_file(body: PrintIn, db: Session = Depends(get_db),
     profile = db.query(Printer).filter_by(name=body.printer, active=True).first()
     _assert_profile_access(db, profile, user)
     if user.role == "teacher" and (not profile or profile.protocol != "connector"):
-        raise HTTPException(403, "Les imprimantes du centre sont réservées à l’équipe Kironina")
+        raise HTTPException(403, "Les imprimantes du centre sont réservées à l’équipe Kiro & Nina")
     assessment = db.get(Assessment, body.assessment_id)
     overlay = body.file == OVERLAY_FILE
     sample = overlay and body.sample

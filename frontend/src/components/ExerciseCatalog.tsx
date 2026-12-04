@@ -14,6 +14,7 @@ import MathText from './MathText'
 import { DURATION_HINT, formatHours, formatMinutes } from '../utils/duration'
 import BankHealthPanel from './BankHealthPanel'
 import { SeriesBadge, SeriesSlots, VariantLabel, seriesColumnWidth, type Variant } from './SeriesBadges'
+import { count } from '../utils/plural'
 
 type Summary = {
   competency_id: string; code?: string; short_id: string; label: string; grade_level?: string
@@ -143,7 +144,11 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
   useEffect(() => {
     if (grade === 'all' || (!admin && !frameworkIds)) return
     let current = true
+    let inFlight = false
     const refresh = async () => {
+      // onglet masqué ou appel précédent encore en vol : rien (règle NAS du 03/12)
+      if (document.hidden || inFlight) return
+      inFlight = true
       try {
         const ids = frameworkIds.split(',').filter(Boolean)
         const scopes = admin ? [scope] : ids.map(id => `${scope}&framework_id=${encodeURIComponent(id)}`)
@@ -158,6 +163,7 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
           if (current) { setExercises(items); setProblems(chapter) }
         }
       } catch { /* Les données restent visibles ; le prochain rafraîchissement réessaie. */ }
+      finally { inFlight = false }
     }
     const onStorage = (event: StorageEvent) => { if (event.key === 'mathprint_bank_updated') void refresh() }
     window.addEventListener('focus', refresh)
@@ -315,7 +321,7 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
       const id = encodeURIComponent(selectedId)
       setExercises(await api.get<CatalogExercise[]>(`${endpoint}/exercises?competency_id=${id}&category=exercise`))
       setSummary(await api.get<Summary[]>(`${endpoint}/summary?${scope}`))
-      notifications.show({ color: 'teal', message: `${result.published} exercice${result.published > 1 ? 's' : ''} publié${result.published > 1 ? 's' : ''}${result.skipped ? `, ${result.skipped} à reprendre laissé${result.skipped > 1 ? 's' : ''} de côté` : ''}.` })
+      notifications.show({ color: 'green', message: `${result.published} exercice${result.published > 1 ? 's' : ''} publié${result.published > 1 ? 's' : ''}${result.skipped ? `, ${result.skipped} à reprendre laissé${result.skipped > 1 ? 's' : ''} de côté` : ''}.` })
       setConfirmPublish(false)
     } catch (e) {
       notifications.show({ color: 'red', message: e instanceof Error ? e.message : 'Publication impossible.' })
@@ -342,7 +348,7 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
       signalPublication()
       setPublicationSelection(null)
       setSummary(await api.get<Summary[]>(`${endpoint}/summary?${scope}`))
-      notifications.show({ color: 'teal', message: `${result.published} exercice(s) publié(s) / mis à jour ; ${result.skipped} disliké(s) laissé(s) de côté.` })
+      notifications.show({ color: 'green', message: `${count(result.published, 'exercice(s) publié(s)')} / mis à jour ; ${count(result.skipped, 'écarté(s) laissé(s)')} de côté.` })
     } catch (e) {
       setPublicationSelection(null)
       notifications.show({ color: 'red', message: e instanceof Error ? e.message : 'Publication impossible.' })
@@ -420,19 +426,19 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
       </Group>
     </Group>
     {admin && summary !== null && <Text size="sm" fw={600} c={summary.some(s => s.needs_review) ? 'red' : 'teal'}>
-      {summary.reduce((sum, s) => sum + (s.needs_review ?? 0), 0)} exercice(s) à surveiller / reprendre
-      <Text component="span" size="xs" c="dimmed"> · Exercices et problèmes du cycle sélectionné. Les likes retirent le signalement ; seuls les dislikes seront repris par l’agent.</Text>
+      {count(summary.reduce((sum, s) => sum + (s.needs_review ?? 0), 0), 'exercice(s)')} à surveiller / reprendre
+      <Text component="span" size="xs" c="dimmed"> · Exercices et problèmes du cycle sélectionné. Un pouce levé retire le signalement ; seuls les exercices écartés seront repris par l’agent.</Text>
     </Text>}
-    {admin && selected && !!selected.needs_update && <Text size="sm" c="orange">{selected.needs_update} exercice(s) publié(s) à mettre à jour avec leur version actuelle.</Text>}
+    {admin && selected && !!selected.needs_update && <Text size="sm" c="orange">{count(selected.needs_update, 'exercice(s) publié(s)')} à mettre à jour avec leur version actuelle.</Text>}
     <Modal opened={publicationSelection !== null} onClose={() => !publishing && setPublicationSelection(null)}
       closeOnClickOutside={!publishing} closeOnEscape={!publishing} withCloseButton={!publishing}
       title={<Text fw={650}>Tout publier / mettre à jour</Text>}>
       {publicationSelection && <Stack gap="sm">
         <Text size="sm">{publicationSelection.grade_level} · {({ fr: 'France', ci: 'Côte d’Ivoire', all: 'Tous les pays' } as Record<string, string>)[publicationSelection.program_id] ?? publicationSelection.program_id} · {publicationSelection.subject_id === 'math' ? 'Mathématiques' : publicationSelection.subject_id}</Text>
-        <Text size="sm">{publicationSelection.pending} exercice(s) et problème(s) à publier ou mettre à jour dans les {publicationSelection.competency_ids.length} compétences affichées.</Text>
+        <Text size="sm">{count(publicationSelection.pending, 'exercice(s) et problème(s)')} à publier ou mettre à jour dans les {publicationSelection.competency_ids.length} compétences affichées.</Text>
         <Text size="sm" c="dimmed">Les versions publiées déjà à jour sont conservées.</Text>
-        {publicationSelection.skipped > 0 && <Text size="sm">{publicationSelection.skipped} exercice(s) disliké(s) laissé(s) de côté.</Text>}
-        {publicationSelection.unsettled > 0 && <Text size="sm" c="red">{publicationSelection.unsettled} exercice(s) portent encore un signalement non tranché et seront publiés.</Text>}
+        {publicationSelection.skipped > 0 && <Text size="sm">{count(publicationSelection.skipped, 'exercice(s) écarté(s) laissé(s)')} de côté.</Text>}
+        {publicationSelection.unsettled > 0 && <Text size="sm" c="red">{count(publicationSelection.unsettled, 'exercice(s)')} portent encore un signalement non tranché et seront publiés.</Text>}
         <Group justify="flex-end">
           <Button variant="default" disabled={publishing} onClick={() => setPublicationSelection(null)}>Annuler</Button>
           <Button loading={publishing} disabled={!publicationSelection.pending} onClick={publishSelection}>Publier / mettre à jour ({publicationSelection.pending})</Button>
@@ -443,7 +449,7 @@ export default function ExerciseCatalog({ admin = false }: { admin?: boolean }) 
       <Stack gap="sm">
         <Text size="sm">{toPublish.length > 1 ? `${toPublish.length} exercices partiront en banque, utilisables` : '1 exercice partira en banque, utilisable'} par les professeurs.</Text>
         {setAside > 0 && <Text size="sm">{setAside} à reprendre (pouce baissé) reste{setAside > 1 ? 'nt' : ''} en brouillon.</Text>}
-        {unsettled > 0 && <Text size="sm" c="red">{unsettled > 1 ? `${unsettled} ont encore un signalement que tu n'as pas tranché, et seront publiés` : `1 a encore un signalement que tu n'as pas tranché, et sera publié`} quand même.</Text>}
+        {unsettled > 0 && <Text size="sm" c="red">{unsettled > 1 ? `${unsettled} ont encore un signalement que tu n’as pas tranché, et seront publiés` : `1 a encore un signalement que tu n’as pas tranché, et sera publié`} quand même.</Text>}
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => setConfirmPublish(false)}>Annuler</Button>
           <Button loading={publishing} onClick={publishAll}>Publier</Button>

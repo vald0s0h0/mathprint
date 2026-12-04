@@ -1,10 +1,10 @@
-// Page admin « Forge » : comment la forge écrit ses exercices, du plus général au plus
-// spécifique, avec les consignes et contextes lisibles d'un clic, et les commandes pour
-// lancer chaque étape depuis Claude Code ou Codex. Les fichiers sont lus en direct par
-// /api/admin/forge (lecture seule) : ils n'existent que sur le Mac.
+// Page admin « Forge » : le circuit actuel des cartes (leçon → assistant Sujets → cartes
+// écartées), du plus général au plus spécifique, avec les consignes et contextes lisibles
+// d'un clic, les contrôles de la forge et les commandes encore actives. Les fichiers sont
+// lus en direct par /api/admin/forge (lecture seule) : ils n'existent que sur le Mac.
 import {
   ActionIcon, Alert, Badge, Box, Button, Checkbox, Code, CopyButton, Drawer, Group, Loader, Menu,
-  NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip,
+  SegmentedControl, Select, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip,
   UnstyledButton,
 } from '@mantine/core'
 import { ArrowDown, ArrowRight, Check, Copy, FileText } from 'lucide-react'
@@ -51,49 +51,49 @@ const MATIERES: Doc[] = SUBJECTS.map(([id, label]) => ({ label: `${label} (${id}
 const ERREURS: Doc[] = SUBJECTS.map(([id, label]) => ({ label: `Erreurs types, ${label.toLowerCase()} (${id}.json)`, path: `erreurs/${id}.json` }))
 const KITS: Doc[] = [['math', 'Mathématiques'], ['pc', 'Physique-chimie'], ['svt', 'SVT'], ['hg', 'Histoire-géographie']]
   .map(([id, label]) => ({ label: `${label} (${id}.md)`, path: F(`contexte/figures/${id}.md`) }))
-const PAYS: Doc[] = [{ label: 'France (fr.md)', path: F('contexte/pays/fr.md') }, { label: "Côte d'Ivoire (ci.md)", path: F('contexte/pays/ci.md') }]
-const PROGRAMMES: Doc[] = CI_LEVELS.map(level => ({ label: `Côte d'Ivoire, ${level}`, path: `programmes/ci/${level}.md` }))
+const PAYS: Doc[] = [{ label: 'France (fr.md)', path: F('contexte/pays/fr.md') }, { label: "Côte d’Ivoire (ci.md)", path: F('contexte/pays/ci.md') }]
+const PROGRAMMES: Doc[] = CI_LEVELS.map(level => ({ label: `Côte d’Ivoire, ${level}`, path: `programmes/ci/${level}.md` }))
 
 const FLOWS: Flow[] = [
   {
     title: '1. Ouvrir une matière ou un pays',
-    lead: "Une fois par matière et par pays. Seules les mathématiques sont ouvertes : la commande d'ouverture viendra avec la septième matière ou le troisième pays.",
+    lead: "Une fois par matière et par pays. Seules les mathématiques sont ouvertes : la commande d’ouverture viendra avec la septième matière ou le troisième pays.",
     inputs: [
-      { cap: 'Consigne', name: "Consigne d'ouverture", where: 'agents/forge/CONSIGNE-MATIERE.md', size: 'à écrire', tone: 'data', dashed: true,
+      { cap: 'Consigne', name: "Consigne d’ouverture", where: 'agents/forge/CONSIGNE-MATIERE.md', size: 'à écrire', tone: 'data', dashed: true,
         def: 'Quoi lire, quoi écrire, comment vérifier. Elle servira aussi à revoir une matière existante.' },
       { cap: 'Universel', name: 'Le bon exercice et les 9 archétypes', where: 'contexte/exercice.md + plan.ARCHETYPES', size: '~7 Ko', tone: 'know',
         docs: [DOC.exercice], def: 'Ce que la matière doit décliner. Les archétypes sont générés depuis le code, jamais recopiés.' },
       { cap: 'Programme officiel', name: 'La carte du parcours, de la 6e à la terminale', where: 'docs/programmes/<pays>/', size: '~15 Ko extraits', tone: 'data',
-        docs: PROGRAMMES, def: 'Les titres des leçons et les verbes des habiletés. Les contenus détaillés servent à l\'étape 2.' },
-      { cap: 'Sources', name: 'Manuels, annales, sujets d\'examen', where: 'PDF', size: 'facultatif', tone: 'data' },
+        docs: PROGRAMMES, def: 'Les titres des leçons et les verbes des habiletés. Les contenus détaillés servent à l’étape 2.' },
+      { cap: 'Sources', name: 'Manuels, annales, sujets d’examen', where: 'PDF', size: 'facultatif', tone: 'data' },
     ],
     steps: [
       { name: 'Opus', def: 'Écrit le contexte matière et les erreurs types, ou le contexte pays.' },
-      { name: 'Contrôle par script', def: 'Sections présentes, chaque archétype décliné, codes d\'erreur uniques. Prévu avec la commande.' },
+      { name: 'Contrôle par script', def: 'Sections présentes, chaque archétype décliné, codes d’erreur uniques. Prévu avec la commande.' },
       { name: 'Second avis, contexte neuf', def: 'Opus relit comme un inspecteur de la matière. Prévu avec la commande.', added: true },
       { name: 'Vous', def: 'Relecture complète, en commençant par ce que le second avis conteste.', human: true },
     ],
     outputs: [
       { cap: 'Contexte matière', name: 'Contexte matière, valable pour tous les pays', where: 'contexte/matieres/<m>.md', size: '4 à 10 Ko', tone: 'know', docs: MATIERES,
-        def: 'Archétypes de la matière, contre-sens, règles valables dans toutes les leçons, charte d\'écriture.' },
+        def: 'Archétypes de la matière, contre-sens, règles valables dans toutes les leçons, charte d’écriture.' },
       { cap: 'Contexte de format', name: 'Kit de figures de la matière', where: 'contexte/figures/<m>.md', tone: 'tool', docs: KITS },
-      { cap: 'Erreurs types', name: 'Liste fermée des erreurs d\'élèves', where: 'backend/app/data/misconceptions/<m>.json', tone: 'know', docs: ERREURS },
-      { cap: 'Contexte pays', name: 'Mots officiels, monnaie, lieux, registres d\'âge', where: 'contexte/pays/<pays>.md', size: '1 à 3 Ko', tone: 'know', docs: PAYS },
+      { cap: 'Erreurs types', name: 'Liste fermée des erreurs d’élèves', where: 'backend/app/data/misconceptions/<m>.json', tone: 'know', docs: ERREURS },
+      { cap: 'Contexte pays', name: 'Mots officiels, monnaie, lieux, registres d’âge', where: 'contexte/pays/<pays>.md', size: '1 à 3 Ko', tone: 'know', docs: PAYS },
     ],
   },
   {
-    title: "2. Écrire le contexte d'une leçon",
-    lead: 'Commande forge lecon, une fois par leçon, écrite par Opus ou Codex Sol. Les exercices n\'ont pas d\'autre source de contenu : un fait faux ici donnerait des centaines d\'exercices faux.',
+    title: "2. Écrire le contexte d’une leçon",
+    lead: 'Commande forge lecon, une fois par leçon, écrite par Opus ou Codex Sol. Les exercices n’ont pas d’autre source de contenu : un fait faux ici donnerait des centaines d’exercices faux.',
     inputs: [
-      { cap: 'Consigne', name: 'Consigne de rédaction d\'une leçon', where: 'agents/forge/CONSIGNE-LECON.md', tone: 'data', docs: [DOC.consigneLecon],
+      { cap: 'Consigne', name: 'Consigne de rédaction d’une leçon', where: 'agents/forge/CONSIGNE-LECON.md', tone: 'data', docs: [DOC.consigneLecon],
         def: 'Un en-tête court, puis une section par compétence : faits numérotés, erreurs, supports, idées, attendus.' },
-      { cap: 'Niveaux au-dessus', name: 'Universel, matière, pays, erreurs types', where: 'fichiers de l\'étape 1', size: '~20 Ko', tone: 'know',
+      { cap: 'Niveaux au-dessus', name: 'Universel, matière, pays, erreurs types', where: 'fichiers de l’étape 1', size: '~20 Ko', tone: 'know',
         docs: [DOC.exercice, MATIERES[0], ...PAYS, ERREURS[0]], def: 'Lus pour savoir ce qui est déjà dit plus haut, et ne pas le répéter.' },
       { cap: 'Programme officiel', name: 'Les compétences de la leçon, mot pour mot', where: 'docs/programmes/<pays>/<niveau>.md', size: '~3 Ko', tone: 'data', docs: PROGRAMMES },
       { cap: 'Sources', name: 'Manuel, livre du professeur, annales', where: 'PDF, pages choisies', size: 'facultatif', tone: 'data' },
     ],
     steps: [
-      { name: 'Opus ou Codex Sol', def: 'Écrit la leçon. Chaque fait porte un identifiant et dit s\'il est incertain.' },
+      { name: 'Opus ou Codex Sol', def: 'Écrit la leçon. Chaque fait porte un identifiant et dit s’il est incertain.' },
       { name: 'Contrôle par script (run.py lecon)', def: 'Une section par compétence, extrait de 10 Ko au plus, idées valides, anti-copie, aucune règle déjà écrite plus haut.' },
       { name: 'Vérificateur de faits, contexte neuf', def: 'Opus juge chaque fait : juste, faux, hors programme ou ambigu. Seuls les faits modifiés sont rejugés.', docs: [DOC.verificateur], added: true },
       { name: 'Vous', def: 'Seulement les faits contestés et les faits incertains (--accepter pour maintenir).', human: true },
@@ -105,57 +105,70 @@ const FLOWS: Flow[] = [
     ],
   },
   {
-    title: '3. Écrire les exercices',
-    lead: "Un seul agent par leçon, sans sous-agent. Le script prepare refuse la leçon absente, à l'ancien format ou aux faits non vérifiés, calcule la grille, puis compose UN fichier de contexte (data/forge/contextes/), lu une fois, dans cet ordre, du plus général au plus spécifique. Les blocs marqués « seulement si » sont ajoutés ou retirés selon la grille.",
+    title: "3. Écrire les cartes d’un sujet",
+    lead: "Depuis le 3 décembre, aucune carte ne naît hors d’un sujet. Le professeur crée son sujet dans l’assistant (Sujets → Créer un sujet). Le script fait le plan à partir de la banque ; l’IA en ligne de commande n’écrit que les emplacements qui manquent, et chaque carte passe par les contrôles de la forge avant l’aperçu.",
     inputs: [
-      'Contexte unique, dans l\'ordre du fichier',
-      { cap: '1 · Universel', name: 'Le bon exercice', where: 'contexte/exercice.md', tone: 'know', docs: [DOC.exercice], def: 'Familles, jumelles, archétypes.' },
-      { cap: '2 · Formats', name: 'Socle commun', where: 'contexte/formats/commun.md', tone: 'tool', docs: [DOC.formatsCommun] },
-      { cap: '3 · Formats', name: 'Formats de cette préparation, un exemple chacun', where: 'extrait de formats/courants.md', tone: 'tool', docs: [DOC.formatsCourants],
-        tag: 'seulement les formats de la grille' },
-      { cap: '4 · Formats', name: 'Géométrie à tracer', where: 'contexte/formats/geo_construction.md', tone: 'tool', dashed: true, docs: [DOC.geo],
-        tag: 'seulement si la grille a des tracés' },
-      { cap: '5 · Figures', name: 'Charte commune et kit de la matière', where: 'figures/commun.md + <m>.md', tone: 'tool', dashed: true, docs: [DOC.figures, KITS[0]],
+      { cap: 'Demande', name: 'Le sujet du professeur', where: 'assistant Sujets', tone: 'data',
+        def: 'Type (Flash, Varié, Problème, Remédiation, Examen), classes, compétences, nombre de pages, modes de réponse.' },
+      { cap: 'Plan', name: 'Emplacements calculés par le script', where: 'backend/app/services/sujets/planner.py', tone: 'data',
+        def: 'Pour chaque version : rôle, compétences, format, niveau, taille, points. Rempli par la banque quand une carte convient, sinon marqué « nouveau ».' },
+      'Contexte des cartes nouvelles',
+      { cap: 'Universel', name: 'Le bon exercice', where: 'contexte/exercice.md', tone: 'know', docs: [DOC.exercice], def: 'Familles, jumelles, archétypes.' },
+      { cap: 'Formats', name: 'Socle commun et formats du plan', where: 'contexte/formats/', tone: 'tool', docs: [DOC.formatsCommun, DOC.formatsCourants, DOC.geo] },
+      { cap: 'Figures', name: 'Charte commune et kit de la matière', where: 'figures/commun.md + <m>.md', tone: 'tool', dashed: true, docs: [DOC.figures, KITS[0]],
         tag: 'seulement si une carte a une figure ou un tracé' },
-      { cap: '6 · Matière', name: 'Contexte matière', where: 'contexte/matieres/<m>.md', tone: 'know', docs: MATIERES },
-      { cap: '7 · Matière', name: 'Erreurs types citées par la leçon', where: 'misconceptions/<m>.json, filtré', tone: 'know', docs: ERREURS,
-        tag: 'un code par ligne, pris dans la leçon entière' },
-      { cap: '8 · Pays', name: 'Contexte pays', where: 'contexte/pays/<pays>.md', tone: 'know', docs: PAYS },
-      { cap: '9 · Programme', name: 'Référentiel et progression de l\'année', where: 'data/forge/sources/<tag>-referentiel.md', tone: 'data',
-        def: 'Compétences mot pour mot. Ce qui est déjà vu avant la leçon, et ce qui ne l\'est pas encore : un exercice n\'en mobilise rien.' },
-      { cap: '10 · Leçon', name: 'En-tête et section de la compétence', where: 'extrait de lecons/<m>/<tag>.md', tone: 'know', lessons: true,
-        tag: 'leçon entière si plusieurs compétences' },
-      { cap: '11 · Banque', name: 'Exercices existants', where: 'existants.md (par run)', tone: 'data', dashed: true,
-        tag: 'seulement pour --suite et --complement' },
-      'Hors fichier',
-      { cap: 'Consigne', name: 'Procédure de la commande forge', where: 'agents/forge/CONSIGNE-EXERCICES.md', tone: 'data', docs: [DOC.consigneExercices] },
-      { cap: 'Demande', name: 'Grille de la compétence', where: 'grid.json du run, lue par run.py suivant', tone: 'data',
-        def: 'Par emplacement : difficulté, format, taille, figure, archétype avec sa définition, parfois une idée de la leçon.' },
+      { cap: 'Matière et pays', name: 'Contexte matière, erreurs types, contexte pays', where: 'fichiers de l’étape 1', tone: 'know', docs: [MATIERES[0], ERREURS[0], ...PAYS] },
+      { cap: 'Leçon', name: 'Section de la compétence', where: 'extrait de lecons/<m>/<tag>.md', tone: 'know', lessons: true },
+      { cap: 'Banque', name: 'Les cartes déjà dans le sujet', where: 'résumées en une ligne', tone: 'data',
+        def: 'Le modèle voit tout le sujet, pour ne pas répéter ce que la banque apporte déjà.' },
     ],
     steps: [
-      { name: 'run.py prepare', def: 'Porte d\'entrée : leçon présente, conforme, faits vérifiés. Calcule la grille, compose le contexte unique. Un run par compétence.' },
-      { name: 'Opus ou Codex Sol', def: 'Lit le contexte une fois. run.py suivant donne un lot de 5 emplacements : une famille chacun, écrites en un seul appel. Chaque famille cite ses faits et le code d\'erreur de chaque piège.' },
-      { name: 'run.py valider · 1. contrôles', def: 'Calculs, LaTeX, jumelles, archétype, faits cités, tracés. Arrêt à la première erreur.' },
-      { name: 'run.py valider · 2. rendu', def: 'Compile les cartes. Refuse le blanc anormal, une figure illisible et, dans une famille, un écart de plus de 5 mm entre la carte la plus haute et la plus basse, avec et sans aides.', added: true },
-      { name: 'run.py valider · 3. lecteur sans contexte (goldfish)', def: 'Voit la carte rendue, la paraphrase et la résout. Une carte bloquée : corrigée, puis relancée.', docs: [DOC.eleve, DOC.correction] },
-      { name: 'run.py valider · 4. relecteur pédagogique, contexte neuf', def: 'Opus : juste, utile, distracteurs, niveau, programme. Bloquée → réécrite une fois → écartée.', docs: [DOC.relecteur], added: true },
-      { name: 'run.py valider · 5. persist', def: 'Écrit les brouillons, rien n\'est publié. Remplit review_flags (texte rouge sur la carte) et marque celles à relire.' },
-      { name: 'Vous, sur échantillon', def: 'Par format et par format × archétype : 100 % jusqu\'à 10 cartes acceptées d\'affilée, puis 50 % (30), 25 % (100), 10 % (300), 5 %. Un pouce baissé remet 100 %. Puis « Tout publier ».', human: true },
+      { name: 'Opus, puis Sol ou Argon', def: "Un seul appel par passe, pour toutes les familles nouvelles du sujet. Un moteur au bout de sa fenêtre d’usage passe la main ; si aucun ne répond, le sujet se met en pause et reprend où il en était." },
+      { name: 'Script', def: 'Complète ce qui se déduit (famille, temps, clés de fuite). Une réparation ne renvoie au modèle que la famille fautive et ses erreurs.' },
+      { name: '1. Contrôles', def: 'Calculs, LaTeX, jumelles, archétype, faits cités, tracés.' },
+      { name: '2. Rendu', def: 'Compile les cartes. Refuse le blanc anormal, une figure illisible et, dans une famille, un écart de plus de 5 mm entre la carte la plus haute et la plus basse, avec et sans aides.', added: true },
+      { name: '3. Lecteur sans contexte (goldfish)', def: 'Voit la carte rendue, la paraphrase et la résout. Une carte bloquée est corrigée, puis relancée.', docs: [DOC.eleve, DOC.correction] },
+      { name: '4. Relecteur pédagogique, contexte neuf', def: 'Opus : juste, utile, distracteurs, niveau, programme. Bloquée → réécrite une fois → écartée.', docs: [DOC.relecteur], added: true },
+      { name: '5. Comblement', def: 'Après le rendu, la place restante est comblée par la banque, puis par de petites cartes écrites au second appel. Une famille qui échoue encore est remplacée par la banque ou retirée.' },
+      { name: "Le professeur, dans l’aperçu", def: 'Le sujet prêt attend sa relecture : retouches, puis validation.', human: true },
     ],
     outputs: [
-      { cap: 'Familles', name: 'Énoncé à paramètres, deux dispositions', where: 'familles/<emplacement>.json', tone: 'data' },
-      { cap: 'Cartes', name: 'Jumelles remplies par le script (4 ou 6 par famille)', where: 'manifeste.json du run', tone: 'data' },
-      { cap: 'Banque', name: 'Brouillons avec faits cités et codes d\'erreur', where: 'onglet Exercices', tone: 'data', tag: '→ impression, correction, suivi' },
-      { cap: 'Bilan', name: 'Écartés, signalés, erreurs proposées, tokens', where: 'run.py bilan', tone: 'data' },
+      { cap: 'Sujet', name: 'Sujet prêt, puis validé', where: 'Sujets → aperçu', tone: 'data' },
+      { cap: 'Banque', name: 'Cartes nouvelles publiées pour tous', where: 'banque des sujets, un fichier par sujet', tone: 'data',
+        def: 'Remises en banque à chaque démarrage ; poussées vers le dépôt git de la banque quand il est configuré.' },
+      { cap: 'Passations', name: 'Une par classe', where: 'copies, correction, notes', tone: 'data', tag: '→ impression, correction, suivi' },
+    ],
+  },
+  {
+    title: '4. Reprendre les cartes écartées',
+    lead: "Commande forge ecartes [filtre], quand des cartes ont reçu un pouce baissé. On corrige d’abord le niveau fautif (leçon, matière, format ou consigne), une fois, puis la carte.",
+    inputs: [
+      { cap: 'Avis', name: 'Pouce baissé, avec sa cause et un commentaire', where: 'Banque (admin), onglet Exercices', tone: 'data',
+        def: 'Fait faux, règle de matière, format ou rendu, consigne mal suivie, pédagogie faible.' },
+      { cap: 'Consigne', name: 'Procédure des cartes écartées', where: 'agents/forge/CONSIGNE-EXERCICES.md', tone: 'data', docs: [DOC.consigneExercices] },
+      { cap: 'Contexte', name: 'Le contexte du run qui a écrit la carte', where: 'data/forge/contextes/', tone: 'know' },
+    ],
+    steps: [
+      { name: 'run.py ecartes', def: 'Liste les cartes au pouce baissé, avec la cause, le niveau à corriger, le commentaire et le retour des lecteurs ; exporte la sélection.' },
+      { name: 'Opus ou Codex Sol', def: 'Corrige le niveau désigné par la cause, puis réécrit seulement les familles concernées.' },
+      { name: 'run.py valider --slots', def: 'Les mêmes contrôles que pour une carte neuve : contrôles, rendu, goldfish, relecteur.' },
+      { name: 'run.py persist --reprise', def: 'Remplace seulement ces emplacements.' },
+      { name: 'Vous', def: 'Relecture des cartes reprises ; une question plutôt qu’une supposition quand un signalement ne suffit pas.', human: true },
+    ],
+    outputs: [
+      { cap: 'Cartes', name: 'Cartes réécrites, à relire', where: 'onglet Exercices', tone: 'data' },
+      { cap: 'Niveau corrigé', name: 'Leçon, contexte matière, format ou consigne', where: 'fichiers de la forge', tone: 'know',
+        def: "L’erreur ne revient pas dans les sujets suivants." },
+      { cap: 'Bilan', name: 'Cartes reprises et fichiers corrigés', where: 'fin de session', tone: 'data' },
     ],
   },
 ]
 
 const LEVELS = [
-  { title: 'Universel · toutes matières, tous pays', text: 'Le bon exercice, les 9 archétypes, familles et jumelles, formats, charte des figures.', who: 'Relu à chaque changement du moteur ou d\'un format.', docs: [DOC.exercice, DOC.formatsCommun, DOC.formatsCourants, DOC.figures] },
-  { title: 'Pays et matière · deux axes indépendants', text: 'Pays : mots, monnaie, lieux, registres d\'âge. Matière : archétypes, contre-sens, règles de toutes les leçons, erreurs types.', who: 'Relu une fois par matière et par pays.', docs: [MATIERES[0], ...PAYS, ERREURS[0]] },
-  { title: 'Leçon', text: 'Ce qui n\'est vrai que pour cette leçon : faits numérotés, limites, erreurs fréquentes, supports, idées.', who: 'Seulement les faits contestés et incertains.', lessons: true },
-  { title: 'Lot · une compétence', text: 'La demande calculée par le script, puis les familles écrites par le modèle.', who: 'Échantillon fixé par l\'indice de confiance, jusqu\'à 5 %.' },
+  { title: 'Universel · toutes matières, tous pays', text: 'Le bon exercice, les 9 archétypes, familles et jumelles, formats, charte des figures.', who: 'Relu à chaque changement du moteur ou d’un format.', docs: [DOC.exercice, DOC.formatsCommun, DOC.formatsCourants, DOC.figures] },
+  { title: 'Pays et matière · deux axes indépendants', text: 'Pays : mots, monnaie, lieux, registres d’âge. Matière : archétypes, contre-sens, règles de toutes les leçons, erreurs types.', who: 'Relu une fois par matière et par pays.', docs: [MATIERES[0], ...PAYS, ERREURS[0]] },
+  { title: 'Leçon', text: 'Ce qui n’est vrai que pour cette leçon : faits numérotés, limites, erreurs fréquentes, supports, idées.', who: 'Seulement les faits contestés et incertains.', lessons: true },
+  { title: 'Sujet · les cartes qui manquent', text: 'Le plan calculé par le script à partir de la banque, puis les familles écrites par l’IA pour les emplacements nouveaux.', who: 'Le professeur, dans l’aperçu du sujet.' },
 ]
 
 // ------------------------------------------------------------------ lecteur
@@ -279,58 +292,6 @@ function FlowView({ flow, onOpen, onLessons }: { flow: Flow; onOpen: (p: string)
   </Stack>
 }
 
-// ------------------------------------------------------------------ grille
-const DIFF_COLOR = ['teal', 'yellow', 'red']
-const PLANS: { name: string; verbs: string; count: string; slots: [number, string, string, string][] }[] = [
-  { name: 'Savoir à restituer', verbs: 'connaître, identifier, reconnaître, nommer, citer, définir, distinguer, énoncer', count: '2 familles',
-    slots: [[1, 'qcm_single', 'XS', 'CALC'], [1, 'matching', 'S', 'REPR'], [2, 'checkbox_grid', 'M', 'CONTRE']] },
-  { name: 'Savoir-faire', verbs: 'tout autre verbe (calculer, construire, résoudre…)', count: '5, 6 ou 7 familles selon la durée (≤15 min, ≤30 min, plus)',
-    slots: [[1, 'qcm_single', 'XS', 'CALC'], [2, 'short_text', 'S', 'CALC'], [2, 'table_fill', 'L', 'REPR'], [2, 'qcm_single', 'M', 'ESTIM'],
-      [3, 'multiline_text', 'L', 'INVERSE'], [2, 'short_text', 'M', 'DOC'], [3, 'multiline_text', 'L', 'DECIDE']] },
-  { name: 'Raisonnement', verbs: 'justifier, démontrer, interpréter, prouver, argumenter, expliquer, analyser, critiquer', count: '4 familles',
-    slots: [[2, 'checkbox_grid', 'M', 'CONTRE'], [2, 'qcm_single', 'M', 'REPR'], [3, 'multiline_text', 'L', 'CALC'], [3, 'multiline_text', 'L', 'INVERSE']] },
-]
-const ARCHETYPES: [string, string][] = [
-  ['CALC', 'application directe'], ['REPR', 'changer de représentation'], ['ERR', 'copie d\'élève à corriger'], ['QUI', 'deux élèves en désaccord'],
-  ['CONTRE', 'vrai ou faux, contre-exemple'], ['INVERSE', 'retrouver la donnée'], ['ESTIM', 'ordre de grandeur'], ['DOC', 'lire un document'], ['DECIDE', 'prendre une décision'],
-]
-
-function GridSection() {
-  return <Stack gap="sm">
-    <Title order={3}>La grille : ce que le script décide, ce que le modèle remplit</Title>
-    <Text size="sm" c="dimmed" maw="80ch">Le verbe du libellé de la compétence donne sa nature, donc son nombre de familles, leurs formats, leurs difficultés et leurs archétypes. Chaque famille s'imprime en 4 ou 6 jumelles. Tout est déterministe : même compétence, même grille.</Text>
-    <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
-      {PLANS.map(plan => <Box key={plan.name} p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6 }}>
-        <Text fw={600} size="sm">{plan.name}</Text>
-        <Text size="xs" c="dimmed">{plan.verbs}</Text>
-        <Text size="xs" fw={600} mb={6}>{plan.count}</Text>
-        <Stack gap={3}>
-          {plan.slots.map(([level, format, size, arch], i) => <Group key={i} gap={6} wrap="nowrap">
-            <Badge size="xs" color={DIFF_COLOR[level - 1]} variant="light" w={74}>{['facile', 'moyen', 'difficile'][level - 1]}</Badge>
-            <Text size="xs" ff="monospace" style={{ flex: 1 }}>{format}</Text>
-            <Text size="xs" c="dimmed">{size}</Text>
-            <Badge size="xs" variant="outline" color="gray">{arch}</Badge>
-          </Group>)}
-        </Stack>
-      </Box>)}
-    </SimpleGrid>
-    <Text size="xs" c="dimmed">« Traiter une situation » : aucun exercice, quatre problèmes par leçon (--problemes), de 2 à 4 parties, sur au moins 2 compétences. Un savoir change de format de départ d'une compétence à l'autre.</Text>
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
-      {[['Élèves fictifs', 'ERR et QUI remplacent 2 emplacements par leçon, 3 à partir de 6 compétences qui en accueillent. Jamais le premier, jamais un savoir. Format simple : QCM ou rédaction.'],
-        ['Idées de la leçon', 'Au plus 40 % des emplacements reçoivent une idée (un mécanisme en deux phrases), jamais une application directe CALC.'],
-        ['Tracés', 'Profil de la leçon : « central » remplace 6 cartes par des géométries à tracer, « partiel » en remplace 1 ou 2. Le mode (quadrillage, libre, case) suit la difficulté.'],
-        ['Figures', 'Une partie des cartes, 20 % par défaut, porte une figure TikZ, en commençant par les grandes tailles.']]
-        .map(([t, d]) => <Box key={t} p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6 }}>
-          <Text fw={600} size="sm">{t}</Text><Text size="xs" c="dimmed">{d}</Text></Box>)}
-    </SimpleGrid>
-    <Group gap={6} wrap="wrap">
-      <Text size="xs" fw={600}>Archétypes :</Text>
-      {ARCHETYPES.map(([code, def]) => <Tooltip key={code} label={def}><Badge size="sm" variant="light" color="gray">{code} · {def}</Badge></Tooltip>)}
-    </Group>
-    <Text size="xs" c="dimmed">Runs particuliers : --suite (nouvelle série, différente de la banque), --complement N ou --facile/--moyen/--difficile N (cartes ajoutées, 40 % / 40 % / 20 % par défaut), --traces N (géométries seules), --pilote (tout relire), --vingt (ancienne grille fixe de 20 cartes : 8 faciles, 8 moyennes, 4 difficiles).</Text>
-  </Stack>
-}
-
 // ------------------------------------------------------------------ commandes
 function CommandLine({ label, command }: { label: string; command: string }) {
   return <Stack gap={4}>
@@ -348,15 +309,15 @@ const LEVEL_OPTIONS = ['6e', '5e', '4e', '3e', '2nde', '1re', 'tle']
 
 function Commands() {
   const [tool, setTool] = useState<'claude' | 'codex'>('claude')
-  const [action, setAction] = useState('exercices')
+  // « forge <programme> <niveau> <cible> » et « forge reprendre » sont retirées depuis le
+  // 03/12 (docs/idees/forge-sujets-decisions.md, décision 1) : les cartes naissent dans
+  // l'assistant Sujets. Restent la leçon et les cartes écartées.
+  const [action, setAction] = useState('lecon')
   const [programme, setProgramme] = useState('fr')
   const [niveau, setNiveau] = useState('3e')
   const [serie, setSerie] = useState('')
-  const [cible, setCible] = useState('C2.1')
-  const [mode, setMode] = useState('amorce')
-  const [count, setCount] = useState<number | string>(4)
+  const [cible, setCible] = useState('C2')
   const [refaire, setRefaire] = useState(false)
-  const [pilote, setPilote] = useState(false)
   const [sources, setSources] = useState('')
   const lycee = programme === 'ci' && ['2nde', '1re', 'tle'].includes(niveau)
   const opt = (flag: boolean, text: string) => flag ? ` ${text}` : ''
@@ -365,12 +326,7 @@ function Commands() {
   if (action === 'lecon') {
     const lesson = cible.split('.')[0]
     prompt = `forge lecon ${programme} ${niveau} ${lesson}${serieOpt}${opt(refaire, '--refaire')}${sources ? ` --sources ${sources}` : ''}`
-  } else if (action === 'exercices') {
-    const extra = { amorce: '', suite: ' --suite', complement: ` --complement ${count}`, traces: ` --traces ${count}`, problemes: ' --problemes' }[mode]
-    const target = mode === 'problemes' ? cible.split('.')[0] : cible
-    prompt = `forge ${programme} ${niveau} ${target}${serieOpt}${extra}${opt(pilote, '--pilote')}`
   } else if (action === 'ecartes') prompt = `forge ecartes ${programme}-${niveau}-${cible.split('.')[0]}`
-  else if (action === 'reprendre') prompt = 'forge reprendre'
   const terminal = tool === 'claude' ? `cd ~/MathPrint && claude --model opus "${prompt}"` : `cd ~/MathPrint && codex -m gpt-6.1-sol "${prompt}"`
   const lesson = cible.split('.')[0]
   const scripts: [string, string][] = [
@@ -385,39 +341,34 @@ function Commands() {
   ]
   return <Stack gap="md">
     <Title order={3}>Lancer la forge</Title>
-    <Text size="sm" c="dimmed" maw="80ch">Claude Code et Codex lisent tous deux AGENTS.md à la racine du dépôt : la même phrase lance la même procédure. Dans une session déjà ouverte, tapez seulement la commande forge. Les relecteurs (goldfish, vérificateur, relecteur pédagogique) passent toujours par le CLI claude, quel que soit l'agent.</Text>
+    <Text size="sm" c="dimmed" maw="80ch">Claude Code et Codex lisent tous deux AGENTS.md à la racine du dépôt : la même phrase lance la même procédure. Dans une session déjà ouverte, tapez seulement la commande forge. Les relecteurs (goldfish, vérificateur, relecteur pédagogique) passent toujours par le CLI claude, quel que soit l’agent.</Text>
     <Group gap="md" align="flex-end" wrap="wrap">
       <SegmentedControl value={tool} onChange={v => setTool(v as 'claude' | 'codex')} data={[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
       <SegmentedControl value={action} onChange={setAction} data={[
-        { value: 'matiere', label: 'Matière' }, { value: 'lecon', label: 'Leçon' }, { value: 'exercices', label: 'Exercices' },
-        { value: 'ecartes', label: 'Écartés' }, { value: 'reprendre', label: 'Reprendre' }]} />
+        { value: 'matiere', label: 'Matière' }, { value: 'lecon', label: 'Leçon' },
+        { value: 'ecartes', label: 'Écartés' }]} />
     </Group>
     {action === 'matiere' ? <Alert color="gray" title="Pas encore de commande">
-      Seules les mathématiques sont ouvertes. La commande d'ouverture d'une matière (CONSIGNE-MATIERE.md) sera écrite avec la septième matière ou le troisième pays.
+      Seules les mathématiques sont ouvertes. La commande d’ouverture d’une matière (CONSIGNE-MATIERE.md) sera écrite avec la septième matière ou le troisième pays.
       En attendant, un contexte matière se lit et se corrige à la main : cliquez la carte « Contexte matière » plus haut.
     </Alert> : <>
-      {action !== 'reprendre' && <Group gap="sm" align="flex-end" wrap="wrap">
-        <Select label="Programme" w={150} value={programme} onChange={v => v && setProgramme(v)} data={[{ value: 'fr', label: 'France' }, { value: 'ci', label: "Côte d'Ivoire" }]} allowDeselect={false} />
+      <Group gap="sm" align="flex-end" wrap="wrap">
+        <Select label="Programme" w={150} value={programme} onChange={v => v && setProgramme(v)} data={[{ value: 'fr', label: 'France' }, { value: 'ci', label: "Côte d’Ivoire" }]} allowDeselect={false} />
         <Select label="Niveau" w={110} value={niveau} onChange={v => v && setNiveau(v)} data={LEVEL_OPTIONS} allowDeselect={false} />
         {lycee && <Select label="Série" w={100} value={serie} onChange={v => setSerie(v ?? '')} data={['A', 'A1', 'A2', 'C', 'D']} clearable />}
-        <TextInput label={action === 'exercices' && mode !== 'problemes' ? 'Compétence ou leçon' : 'Leçon'} w={170} value={cible}
-          onChange={e => setCible(e.currentTarget.value.trim())} placeholder={action === 'exercices' ? 'C2.1 ou C2' : 'C2'} />
-        {action === 'exercices' && <Select label="Run" w={200} value={mode} onChange={v => v && setMode(v)} allowDeselect={false} data={[
-          { value: 'amorce', label: 'Grille complète (défaut)' }, { value: 'suite', label: 'Nouvelle série' },
-          { value: 'complement', label: 'Complément' }, { value: 'traces', label: 'Tracés seulement' }, { value: 'problemes', label: 'Problèmes de la leçon' }]} />}
-        {action === 'exercices' && (mode === 'complement' || mode === 'traces') && <NumberInput label="Nombre" w={100} min={1} max={40} value={count} onChange={setCount} />}
-        {action === 'exercices' && <Checkbox label="Pilote (tout relire)" checked={pilote} onChange={e => setPilote(e.currentTarget.checked)} mb={8} />}
+        <TextInput label="Leçon" w={170} value={cible}
+          onChange={e => setCible(e.currentTarget.value.trim())} placeholder="C2" />
         {action === 'lecon' && <Checkbox label="Réécrire (--refaire)" checked={refaire} onChange={e => setRefaire(e.currentTarget.checked)} mb={8} />}
         {action === 'lecon' && <TextInput label="Sources (facultatif)" w={260} value={sources} onChange={e => setSources(e.currentTarget.value)} placeholder="~/Manuels/maths-3e.pdf --pages 40-61" />}
-      </Group>}
+      </Group>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
         <CommandLine label="Dans une session ouverte à la racine du dépôt" command={prompt} />
         <CommandLine label="Depuis un terminal" command={terminal} />
       </SimpleGrid>
       {tool === 'codex' && <Alert color="yellow" variant="light">
-        Codex n'est pas installé sur ce Mac pour l'instant. {action === 'lecon' && 'La consigne de leçon accepte Codex Sol, jugé équivalent à Opus.'}
+        Codex n’est pas installé sur ce Mac pour l’instant. {action === 'lecon' && 'La consigne de leçon accepte Codex Sol, jugé équivalent à Opus.'}
       </Alert>}
-      {action === 'exercices' && <Text size="xs" c="dimmed">Un seul agent, sans sous-agent : il lit le contexte une fois et écrit toutes les compétences de la leçon. La forge refuse une leçon absente, à l'ancien format ou dont les faits ne sont pas vérifiés : commencez alors par « Leçon ».</Text>}
+      <Text size="xs" c="dimmed">Les exercices ne se lancent plus d’ici : ils naissent dans l’assistant Sujets (Sujets → Créer un sujet), qui écrit lui-même les cartes manquantes.</Text>
     </>}
     <Title order={4} mt="sm">Scripts utiles, depuis la racine du dépôt</Title>
     <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
@@ -443,7 +394,7 @@ export default function ForgeAdmin() {
     `}</style>
     <Stack gap={8}>
       <Title order={2}>Forge</Title>
-      <Text maw="80ch">Objectif : des exercices justes et de grande qualité pédagogique, publiés avec peu de relecture. Chaque règle vit au niveau le plus général où elle est vraie ; on relit en amont (matière, leçon), on fait confiance en aval grâce aux contrôles et à deux lecteurs indépendants. Cliquez une carte marquée <FileText size={12} /> pour lire le fichier.</Text>
+      <Text maw="80ch">Objectif : des cartes justes et de grande qualité pédagogique, écrites au moment où un sujet en a besoin. Chaque règle vit au niveau le plus général où elle est vraie ; on relit en amont (matière, leçon), on fait confiance en aval grâce aux contrôles et à deux lecteurs indépendants. Cliquez une carte marquée <FileText size={12} /> pour lire le fichier.</Text>
       {available === false && <Alert color="yellow">Les fichiers de la forge ne sont pas sur cette machine : la forge tourne sur le Mac. Les diagrammes et les commandes restent lisibles.</Alert>}
     </Stack>
 
@@ -478,8 +429,6 @@ export default function ForgeAdmin() {
     </Group>
 
     {FLOWS.map(flow => <FlowView key={flow.title} flow={flow} onOpen={openDoc} onLessons={() => setLessons(true)} />)}
-
-    <GridSection />
 
     <Stack gap={8}>
       <Title order={3}>Quand une carte est refusée, on corrige le bon niveau</Title>

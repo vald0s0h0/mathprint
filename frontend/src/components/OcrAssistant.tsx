@@ -21,7 +21,7 @@ import { notifications } from '@mantine/notifications'
 import { Check, ChevronLeft, ChevronRight, PencilLine } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent } from 'react'
-import { api, getToken } from '../api'
+import { api, authBlob } from '../api'
 import MathText, { MathAnswer } from './MathText'
 
 export type OcrOption = { surface: string; text: string; engines: string[] }
@@ -150,7 +150,7 @@ const KEY_ROWS: { title: string; keys: Key[] }[] = [
     { label: 'ℕ', insert: 'ℕ', tip: 'Entiers naturels' }, { label: 'ℤ', insert: 'ℤ', tip: 'Entiers relatifs' },
     { label: 'ⅅ', insert: '\\mathbb{D}', tip: 'Décimaux' }, { label: 'ℚ', insert: 'ℚ', tip: 'Rationnels' },
     { label: 'ℝ', insert: 'ℝ', tip: 'Réels' }, { label: '∈', insert: '∈', tip: 'Appartient à' },
-    { label: '∉', insert: '∉', tip: "N'appartient pas à" }, { label: '⊂', insert: '⊂', tip: 'Inclus dans' },
+    { label: '∉', insert: '∉', tip: "N’appartient pas à" }, { label: '⊂', insert: '⊂', tip: 'Inclus dans' },
     { label: '∪', insert: '∪', tip: 'Union' }, { label: '∩', insert: '∩', tip: 'Intersection' },
     { label: '∅', insert: '∅', tip: 'Ensemble vide' }, { label: '⇒', insert: '⇒', tip: 'Implique' },
     { label: '⇔', insert: '⇔', tip: 'Équivaut à' }, { label: '//', insert: '//', tip: 'Parallèle' },
@@ -326,7 +326,7 @@ function ScanView({ url, item, choices, pairs, onChoice, onAddPair, onRemovePair
   const zoom = !controls || controls.kind === 'text'
   return (
     <Box style={{ display: zoom ? 'block' : 'inline-block', position: 'relative', maxWidth: '100%' }}>
-      <img src={url} alt="Scan de la réponse de l'élève" draggable={controls?.kind !== 'matching'}
+      <img src={url} alt="Scan de la réponse de l’élève" draggable={controls?.kind !== 'matching'}
         style={{ display: 'block', maxWidth: '100%',
         ...(zoom ? { width: '100%', height: 'auto' } : {}),
         maxHeight: '58vh', objectFit: 'contain', background: '#fff',
@@ -396,8 +396,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
   const fetchImage = useCallback((u: Unit) => {
     if (images.current.has(u.key) || inflight.current.has(u.key)) return
     inflight.current.add(u.key)
-    fetch(scanUrl(u), { headers: { Authorization: `Bearer ${getToken()}` } })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+    authBlob(scanUrl(u))
       .then((b) => { images.current.set(u.key, URL.createObjectURL(b)) })
       .catch(() => { images.current.set(u.key, null) })
       .finally(() => { inflight.current.delete(u.key); bump((n) => n + 1) })
@@ -588,7 +587,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
               <Stack align="center" py="xl" gap="md">
                 <Text fz="xl" fw={650}>{answered === units.length ? 'Toutes les lectures sont faites' : `${answered} lectures faites sur ${units.length}`}</Text>
                 <Text c="dimmed" size="sm" ta="center" maw={520}>
-                  {errors ? `${errors} lecture${errors > 1 ? 's' : ''} n'a pas pu être enregistrée : revenez dessus avec ←.`
+                  {errors ? `${errors} lecture${errors > 1 ? 's' : ''} n’a pas pu être enregistrée : revenez dessus avec ←.`
                     : answered < units.length ? 'Les cases passées sans réponse restent à lire : revenez dessus avec ←.'
                       : remaining ? `Il reste ${remaining} lecture${remaining > 1 ? 's' : ''} à faire hors de cette liste.`
                         : 'Vous pouvez encore revenir en arrière avec ← pour corriger une lecture.'}
@@ -611,7 +610,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
                     <Group gap={8} wrap="nowrap">
                       <Text fw={650}>{item.student}</Text>
                       {item.ocr_audit && (
-                        <Tooltip multiline maw={280} label="Lecture sûre tirée au hasard pour mesurer la fiabilité : cliquez la bonne lecture, même si c'est celle retenue">
+                        <Tooltip multiline maw={280} label="Lecture sûre tirée au hasard pour mesurer la fiabilité : cliquez la bonne lecture, même si c’est celle retenue">
                           <Badge color="grape" variant="light">Contrôle</Badge>
                         </Tooltip>
                       )}
@@ -654,7 +653,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
                     <>
                       <Text size="xs" fw={600} c="dimmed" tt="uppercase">Lectures des moteurs — cliquez la bonne</Text>
                       {options.length === 0 && (
-                        <Text size="sm" c="dimmed">Aucun moteur n'a proposé de lecture pour cette case.</Text>
+                        <Text size="sm" c="dimmed">Aucun moteur n’a proposé de lecture pour cette case.</Text>
                       )}
                       {options.map((o) => {
                         const picked = mine?.text === o.text
@@ -673,7 +672,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
                             <Group gap={4} mt={6}>
                               {o.engines.map((e) => (
                                 <Tooltip key={e} disabled={!e.endsWith('+ctx')} multiline maw={260}
-                                  label="Lu avec l'énoncé et la réponse attendue : ce moteur a pu être influencé. Vérifiez sur le scan.">
+                                  label="Lu avec l’énoncé et la réponse attendue : ce moteur a pu être influencé. Vérifiez sur le scan.">
                                   <Badge size="xs" variant={e.endsWith('+ctx') ? 'outline' : 'light'}
                                     color={e === 'mathpix' ? 'violet' : e.endsWith('+ctx') ? 'grape' : 'blue'}>
                                     {engineLabel(e)}
@@ -685,7 +684,7 @@ export default function OcrAssistant({ batch, onClose, onReviewAll }: {
                         )
                       })}
                       <Button variant="subtle" color="gray" size="xs" w="fit-content"
-                        onClick={() => choose('')}>Rien d'écrit dans la case</Button>
+                        onClick={() => choose('')}>Rien d’écrit dans la case</Button>
 
                       <Card withBorder padding="sm" mt="auto" style={{ borderColor: 'var(--mp-border-blue)' }}>
                         <Group gap={6} mb={6}>

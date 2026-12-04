@@ -16,6 +16,7 @@ import {
   CATEGORIES_ERREUR, LIBELLE_CANAL, MANUELS, depuisChamp, heure, kn, versChamp,
   type Brouillon, type Canal, type Fiche, type Message,
 } from './knApi'
+import { count } from '../../utils/plural'
 
 export function erreur(e: unknown) {
   notifications.show({ color: 'red', message: e instanceof Error ? e.message : String(e) })
@@ -64,7 +65,7 @@ export function Fil({ messages, apercu }: { messages: Message[]; apercu?: Brouil
               <Group gap={6} mb={2} wrap="nowrap">
                 <CanalIcone canal={m.canal} size={12} />
                 <Text size="xs" c="dimmed">
-                  {note ? 'Note d\'Etienne' : sortant ? (m.origine === 'messagerie' ? 'Envoyé' : 'Etienne (à la main)') : (m.nom || m.adresse)}
+                  {note ? 'Note d’Etienne' : sortant ? (m.origine === 'messagerie' ? 'Envoyé' : 'Etienne (à la main)') : (m.nom || m.adresse)}
                   {' · '}{heure(m.date)}
                 </Text>
                 {sortant && <Livraison l={m.livraison} />}
@@ -159,7 +160,7 @@ export function SignalerErreur({ cible, id, label, onFait }: {
     try {
       await kn.retour(cible, id, cat, texte, maintenant)
       notifications.show({
-        message: (cible === 'brouillon' ? "Erreur signalée : l'agent refait ce brouillon. " : 'Erreur signalée. ')
+        message: (cible === 'brouillon' ? "Erreur signalée : l’agent refait ce brouillon. " : 'Erreur signalée. ')
           + (maintenant ? 'Règle corrigée tout de suite.' : 'Règle corrigée ce soir.'),
       })
       setOuvert(false); setTexte(''); onFait?.()
@@ -168,7 +169,7 @@ export function SignalerErreur({ cible, id, label, onFait }: {
   return (
     <Popover opened={ouvert} onChange={setOuvert} width={340} position="bottom-end" withArrow shadow="md">
       <Popover.Target>
-        <Tooltip label="Signaler une erreur de l'agent">
+        <Tooltip label="Signaler une erreur de l’agent">
           {label
             ? <Button size="xs" variant="subtle" color="red" leftSection={<Flag size={14} />} onClick={() => setOuvert((o) => !o)}>{label}</Button>
             : <ActionIcon variant="subtle" color="red" onClick={() => setOuvert((o) => !o)}><Flag size={16} /></ActionIcon>}
@@ -179,7 +180,7 @@ export function SignalerErreur({ cible, id, label, onFait }: {
           <Chip.Group value={cat} onChange={(v) => setCat(v as string)}>
             <Group gap={4}>{CATEGORIES_ERREUR.map((c) => <Chip key={c.value} value={c.value} size="xs">{c.label}</Chip>)}</Group>
           </Chip.Group>
-          <TextInput size="xs" placeholder="En une phrase : ce qu'il aurait fallu faire" value={texte} autoFocus
+          <TextInput size="xs" placeholder="En une phrase : ce qu’il aurait fallu faire" value={texte} autoFocus
             onChange={(e) => setTexte(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') envoyer() }} />
           <Group justify="space-between">
             <Checkbox size="xs" label="Corriger maintenant" checked={maintenant} onChange={(e) => setMaintenant(e.currentTarget.checked)} />
@@ -219,13 +220,13 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
   }
   const valider = () => action(async () => {
     const r = await kn.valider(f.id, modifs, quand === 'date' ? depuisChamp(date) : null)
-    if (r.statut === 'en-relecture') notifications.show({ color: 'violet', message: "Message modifié : l'agent le relit avant l'envoi (1 à 2 min)" })
+    if (r.statut === 'en-relecture') notifications.show({ color: 'violet', message: "Message modifié : l’agent le relit avant l’envoi (1 à 2 min)" })
   }, manuel ? 'Validé (tâche et agenda, ou relecture si modifié)' : 'Validé')
   const enregistrer = () => action(() => kn.modifier(f.id, modifs), 'Enregistré')
   const refuser = () => action(() => kn.refuser(f.id, motif), 'Refusé')
   const reviser = () => {
     if (!demande.trim()) return
-    action(() => kn.reviser(f.id, demande), "L'agent refait ce brouillon : la nouvelle version arrive dans « À valider » (1 à 2 min)")
+    action(() => kn.reviser(f.id, demande), "L’agent refait ce brouillon : la nouvelle version arrive dans « À valider » (1 à 2 min)")
       .then(() => setDemande(''))
   }
 
@@ -236,18 +237,18 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
       {f.statut === 'echec' && <Alert p={6} color="red" variant="light"><Text size="xs">Échec : {f.erreur}</Text></Alert>}
       {f.statut === 'a-revoir' && <Alert p={6} color="yellow" variant="light"><Text size="xs">{f.note || 'À revoir'}</Text></Alert>}
       {f.statut === 'en-relecture' && (
-        <Alert p={6} color="violet" variant="light"><Text size="xs">Vous avez modifié ce message : l'agent le relit et ajuste
-          ce qui en dépend (appel, relance, tâches). Il partira ensuite tout seul, ou reviendra ici s'il y a une erreur.</Text></Alert>
+        <Alert p={6} color="violet" variant="light"><Text size="xs">Vous avez modifié ce message : l’agent le relit et ajuste
+          ce qui en dépend (appel, relance, tâches). Il partira ensuite tout seul, ou reviendra ici s’il y a une erreur.</Text></Alert>
       )}
       {f.statut === 'a-revoir' && b.proposition && b.proposition !== f.texte && (
         <Alert p={6} color="yellow" variant="light">
-          <Text size="xs" fw={600}>Correction proposée par l'agent</Text>
+          <Text size="xs" fw={600}>Correction proposée par l’agent</Text>
           <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>{b.proposition}</Text>
           <Button mt={4} size="compact-xs" variant="light" onClick={() => set('texte', b.proposition!)}>Utiliser ce texte</Button>
         </Alert>
       )}
       {f.statut === 'en-revision' && (
-        <Alert p={6} color="violet" variant="light"><Text size="xs">L'agent refait ce brouillon d'après votre commentaire ;
+        <Alert p={6} color="violet" variant="light"><Text size="xs">L’agent refait ce brouillon d’après votre commentaire ;
           la nouvelle version le remplacera dans « À valider ».</Text></Alert>
       )}
       {f.statut === 'programme' && (
@@ -270,11 +271,11 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
           onChange={(e) => set('objet', e.currentTarget.value)} />
       )}
       <Textarea autosize minRows={4} maxRows={18} value={f.texte} onChange={(e) => set('texte', e.currentTarget.value)}
-        description={f.canal === 'whatsapp' ? `${bulles} bulle(s) · une ligne « --- » seule coupe en deux messages`
-          : f.canal === 'sms' ? `${f.texte.length}/160 caractères` : f.canal === 'vocal' ? `≈ ${Math.round(f.texte.split(/\s+/).length / 2.6)} s à l'oral` : undefined} />
+        description={f.canal === 'whatsapp' ? `${count(bulles, 'bulle(s)')} · une ligne « --- » seule coupe en deux messages`
+          : f.canal === 'sms' ? `${f.texte.length}/160 caractères` : f.canal === 'vocal' ? `≈ ${Math.round(f.texte.split(/\s+/).length / 2.6)} s à l’oral` : undefined} />
       {(['visite', 'appel'].includes(f.canal)) && (
         <Group grow>
-          <TextInput size="xs" type="datetime-local" label="Début (heure d'Abidjan)" value={versChamp(f.creneau_debut)}
+          <TextInput size="xs" type="datetime-local" label="Début (heure d’Abidjan)" value={versChamp(f.creneau_debut)}
             onChange={(e) => set('creneau_debut', depuisChamp(e.currentTarget.value))} />
           <TextInput size="xs" type="datetime-local" label="Fin" value={versChamp(f.creneau_fin)}
             onChange={(e) => set('creneau_fin', depuisChamp(e.currentTarget.value))} />
@@ -284,7 +285,7 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
       {f.note && f.statut !== 'a-revoir' && <Text size="xs" c="orange"><b>À vérifier</b> · {f.note}</Text>}
       {(f.tache_faite || f.suite) && (
         <Text size="xs" c="dimmed">
-          {f.tache_faite && <>À {manuel ? 'la validation' : 'l\'envoi'}, coche « {f.tache_faite} ». </>}
+          {f.tache_faite && <>À {manuel ? 'la validation' : 'l’envoi'}, coche « {f.tache_faite} ». </>}
           {f.suite && <>Si pas de réponse : {f.suite.texte} le {f.suite.date.slice(8, 10)}/{f.suite.date.slice(5, 7)}
             {' '}<Anchor size="xs" onClick={() => set('suite', null)}>retirer</Anchor></>}
         </Text>
@@ -294,7 +295,7 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
           <Radio.Group value={quand} onChange={(v) => setQuand(v as 'auto' | 'date')}>
             <Stack gap={4}>
               <Radio size="xs" value="auto" label={b.envoi_prevu
-                ? `Proposé par l'agent : ${heure(b.envoi_prevu)}`
+                ? `Proposé par l’agent : ${heure(b.envoi_prevu)}`
                 : 'Dès que possible, avec un délai humain (quelques minutes, entre 7 h 30 et 19 h 30)'} />
               <Group gap={6} wrap="nowrap">
                 <Radio size="xs" value="date" label="Le" />
@@ -303,14 +304,14 @@ export function EditeurBrouillon({ b, onFini }: { b: Brouillon; onFini: () => vo
             </Stack>
           </Radio.Group>
           {!f.repond_a && (
-            <Checkbox mt={6} size="xs" checked={!!f.annuler_si_reponse} label="Ne pas envoyer si l'établissement écrit d'ici là"
+            <Checkbox mt={6} size="xs" checked={!!f.annuler_si_reponse} label="Ne pas envoyer si l’établissement écrit d’ici là"
               onChange={(e) => set('annuler_si_reponse', e.currentTarget.checked ? 1 : 0)} />
           )}
         </Paper>
       )}
       {['a-valider', 'a-revoir', 'echec'].includes(f.statut) && (
         <Group gap={6} wrap="nowrap" align="flex-end">
-          <TextInput size="xs" style={{ flex: 1 }} label="Demander à l'agent de le refaire"
+          <TextInput size="xs" style={{ flex: 1 }} label="Demander à l’agent de le refaire"
             placeholder="Ex. : appelle plutôt la secrétaire pour fixer un RV ; ajoute le remerciement pour la visite"
             value={demande} onChange={(e) => setDemande(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); reviser() } }} />

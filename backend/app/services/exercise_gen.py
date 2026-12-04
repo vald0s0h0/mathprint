@@ -1,40 +1,26 @@
-"""Validation déterministe des exercices + banque, partagées par les DEUX
-pipelines qui produisent des exercices :
-  - services.sesamaths : adaptation des blocs OCR Mistral d'un manuel Sésamath
-    (`source="sesamaths"`) ;
-  - services.gemini_gen : création d'exercices par Gemini, en s'appuyant sur
-    ces mêmes blocs OCR comme référence de programme/niveau (`source="gemini"`).
-Toute autre source lève une erreur claire — pas de repli silencieux sur du
-contenu inventé hors pipeline assumée (la génération DeepSeek et
-celle des anciens contenus de cours a été retirée le 16/07).
+"""Validation déterministe des exercices + banque.
 
-Ce qui vit ici, et que les deux pipelines partagent SANS jamais le réécrire :
+Les exercices naissent dans Astra (manuels) et dans l'assistant Sujets (agents/forge,
+backend/app/services/sujets) ; l'extraction Sésamath et la création Gemini dans l'app
+ont été retirées le 04/12 (audit, décision 4), avec leurs prompts.
+
+Ce qui vit ici :
   - VALIDATION DÉTERMINISTE (_validate_exercise/_validate_cell) : LaTeX $...$
     entièrement validé (liste blanche + rendu d'essai), figures rendues à
     blanc, QCM cohérents (distracteurs uniques, bonne réponse présente),
     géométrie sans verbe de construction, réponse de référence acceptée par
     le moteur de correction déterministe, anti-doublon par compétence
     (_dedup_key, pas le seul énoncé — cf. commentaire dédié).
-  - BARÈME D'EFFORT (_BAREME_RULES côté prompt, `scoring.item_bareme` côté
-    validation) : chaque exercice arrive en banque avec ce qu'il VAUT en points
+  - BARÈME D'EFFORT (`scoring.item_bareme`) : chaque exercice arrive en banque avec ce qu'il VAUT en points
     professeur (multiples de 0,5), demandé au modèle d'après l'EFFORT qu'il
     exige — le temps de réflexion — et jamais d'après le niveau de l'élève. Le
     barème s'AJOUTE à grading_json (`bareme_points`), il ne remplace pas
     `max_score` qui reste l'échelle interne du moteur de correction : les deux
     échelles et leur conversion sont documentées dans services/scoring.py.
-  - MISE EN LIGNE (_LAYOUT_RULES côté prompt, `statement.normalize` côté
-    validation) : l'énoncé arrive en banque déjà découpé en lignes logiques
+  - MISE EN LIGNE (`statement.normalize`) : l'énoncé arrive en banque déjà découpé en lignes logiques
     (une donnée par ligne, une sous-question par ligne), le `\\n` étant stocké
     tel quel — cf. services/statement.py, qui définit ce format pour la
     génération ET le rendu.
-  - CONTRAT DE FORMAT (`format_contract`, assemblé depuis _FORMAT_MENU/
-    _BAREME_RULES/_LAYOUT_RULES/_BLANK_WRITING_RULES/_FIGURE_RULES/
-    _GEN_FORMAT_RULES/_JSON_CONTRACT) : le bloc de
-    prompt qui décrit le JSON attendu. Seule l'INTRO diffère d'une pipeline à l'autre
-    (_ADAPT_FORMAT_INTRO : adapter un exercice de manuel sans jamais en
-    omettre ; _GEMINI_FORMAT_INTRO : inventer, sans droit aux formats non
-    corrigeables). Le reste est commun DÉLIBÉRÉMENT : un prompt qui décrirait
-    le contrat autrement que _validate_exercise produit des rejets muets.
 
 Formats de réponse, choisis dans cet ordre de préférence (le plus automatisable
 d'abord — priorité au QCM, intervention humaine minimisée) :
@@ -979,465 +965,6 @@ def _reference_text(expected: dict) -> str:
     return str(expected["value"])
 
 
-# ================================================================ prompt de génération
-
-_GEN_FORMAT_RULES = (
-    "RÈGLES DE FORMAT (obligatoires) : tout objet mathématique (nombre en écriture "
-    "fractionnaire, expression, égalité, unité collée à une valeur) est balisé $...$ "
-    "en LaTeX. Commandes autorisées UNIQUEMENT : \\dfrac \\frac \\sqrt \\times \\div "
-    "\\cdot \\pm \\leq \\geq \\neq \\approx \\pi \\text{...} \\% ^ _ ( ) [ ] { } "
-    "\\rightarrow \\leftrightarrow (association/correspondance). "
-    "Notation française : virgule décimale ($3{,}5$), unités en \\text ($7{,}5\\ \\text{cm}$). "
-    "JAMAIS de LaTeX hors des bornes $...$, jamais de \\\\ ni d'environnements. "
-    "Les nombres simples isolés dans une phrase (« 3 crayons ») restent en texte."
-)
-
-# Contrat JSON (menu des formats de réponse + figures + schéma de sortie),
-# consommé par _validate_exercise et partagé par TOUTES les pipelines qui
-# produisent des exercices : l'adaptateur Sésamaths (services.sesamaths, blocs
-# OCR -> contrat app) et la création Gemini (services.gemini_gen, invention
-# pure). Une seule définition, sinon un prompt dérive du validateur et les
-# exercices sont rejetés sans raison visible (cf. incident table_fill 16/07).
-# Seule l'INTRO change d'une pipeline à l'autre (adapter vs inventer) : elle
-# est passée en paramètre à `format_contract`.
-_ADAPT_FORMAT_INTRO = (
-    "CHOIX DU FORMAT DE RÉPONSE — RÈGLE ABSOLUE : N'OMETS JAMAIS UN EXERCICE. "
-    "Chaque exercice DOIT être renvoyé, quel que soit son énoncé d'origine — la "
-    "plateforme n'imprime QUE l'un des 8 formats ci-dessous, jamais la mise en "
-    "page du manuel/PDF d'origine. Priorité au format le PLUS automatisable, "
-    "l'intervention humaine à la correction doit rester exceptionnelle — "
-    "REFORMULE TOUJOURS la tâche pour qu'elle rentre dans l'un des formats 1 à "
-    "7 ci-dessous, dans cet ordre de préférence. C'est SEULEMENT si AUCUNE "
-    "reformulation n'est possible dans AUCUN de ces formats que tu utilises le "
-    "format 8 (\"manual_drawing\") — qui accepte n'importe quel exercice sans "
-    "exception, quel que soit son domaine (pas seulement la géométrie) "
-    "puisqu'il ne demande aucune réponse structurée. Il n'existe donc JAMAIS "
-    "de raison légitime d'omettre un exercice : au pire, utilise "
-    "\"manual_drawing\".\n"
-)
-
-# Intro de la pipeline Gemini : on n'adapte pas un exercice existant, on
-# l'invente — le modèle choisit donc son format AVANT de rédiger, et n'a
-# jamais l'excuse du « format d'origine » pour tomber sur un dernier recours
-# non corrigeable automatiquement (formats 7 et 8, refusés par
-# gemini_gen._reject_reason).
-_GEMINI_FORMAT_INTRO = (
-    "CHOIX DU FORMAT DE RÉPONSE : tu INVENTES chaque exercice — choisis donc "
-    "TOUJOURS d'abord ce que l'élève devra écrire ou cocher, puis rédige "
-    "l'énoncé autour. Les 8 formats ci-dessous sont les SEULS que la "
-    "plateforme sait imprimer et corriger, mais dans cette pipeline les "
-    "formats 7 (\"matching\") et 8 (\"manual_drawing\") sont INTERDITS : leur "
-    "correction n'est pas automatisable, et comme c'est toi qui inventes "
-    "l'exercice, tu peux toujours en concevoir un qui rentre dans les formats "
-    "1 à 6. Un exercice renvoyé dans un format interdit est rejeté. "
-    "N'invente jamais un exercice qui aurait besoin d'une figure (n'utilise "
-    "pas le champ \"figure\") et ignore le champ \"source_blocks\", réservé à "
-    "une autre pipeline.\n"
-)
-
-_FORMAT_MENU = (
-    "0. EXERCICE COMPOSITE (\"composite\") — pour un exercice à PLUSIEURS "
-    "sous-questions de FORMATS DIFFÉRENTS : un CONTEXTE commun dans "
-    "\"statement\", puis une LISTE ORDONNÉE de sous-questions, CHACUNE avec SON "
-    "propre format de réponse. Utilise-le dès qu'un même exercice mélange, par "
-    "exemple, des affirmations Vrai/Faux (grille) ET une réponse chiffrée "
-    "(case). answer = {\"type\":\"composite\",\"parts\":[{\"response_type\":"
-    "\"qcm_single\"|\"qcm_multiple\"|\"checkbox_grid\"|\"matching\"|"
-    "\"short_text\"|\"table_fill\"|\"multiline_text\",\"statement\":str (la sous-question, "
-    "courte),\"choices\":[str]?,\"answer\":{…exactement comme le format "
-    "autonome correspondant ci-dessous…}}]} (2 à 8 parties). Une partie NE peut "
-    "PAS être \"composite\", \"multi_blank\" ni \"manual_drawing\", et NE "
-    "contient PAS de \"correction\" propre (le composite a un seul "
-    "\"correction\"/\"correction_solution\") ni de {{blank}} en ligne (chaque "
-    "partie reçoit automatiquement sa zone de réponse sous sa sous-question).\n"
-    "1. QCM UNIQUE / QCM MULTIPLE (\"qcm_single\"/\"qcm_multiple\") : "
-    "reconnaissance, propriété, lecture de figure. 2 à 8 choix (2 pour un "
-    "Vrai/Faux : choices=[\"Vrai\",\"Faux\"]), distracteurs = erreurs "
-    "TYPIQUES d'élèves (erreur de signe, de priorité, confusion "
-    "périmètre/aire...), une seule formulation possible de la bonne réponse ; "
-    "PRÉFÈRE ce format à chaque fois qu'une tâche de reconnaissance/classement "
-    "le permet, quitte à transformer une question ouverte en QCM à choix "
-    "nombreux — un exercice « Vrai ou Faux ? » du manuel devient un "
-    "qcm_single à 2 choix. NE RÉPÈTE JAMAIS le contenu des propositions dans "
-    "\"statement\" : les propositions vivent UNIQUEMENT dans \"choices\", elles "
-    "sont déjà imprimées à côté de leur case à cocher — \"statement\" ne porte "
-    "que la question/consigne (« Coche la bonne réponse. »), jamais leur liste "
-    "recopiée en toutes lettres ni entre parenthèses.\n"
-    "1bis. GRILLE COCHÉE (\"checkbox_grid\", aussi GRATUITE que le QCM, corrigée "
-    "par lecture de cases) : une SÉRIE de sous-questions qui appellent TOUTES la "
-    "MÊME réponse fermée courte — Vrai/Faux, Oui/Non, ≤ 4 options. Chaque ligne "
-    "est une sous-question, l'élève coche UNE case par ligne. C'est le format à "
-    "PRIVILÉGIER pour une liste d'affirmations à juger (« $2$ est-il un diviseur "
-    "de $A$ ? », « $A$ est-il multiple de $7$ ? »…) : au lieu d'un long "
-    "raisonnement, chaque sous-question devient une ligne de la grille. "
-    "answer = {\"type\":\"grid\",\"cols\":[str] (2 à 4, ex. [\"Vrai\",\"Faux\"] "
-    "ou [\"Oui\",\"Non\"]),\"rows\":[{\"label\":str (l'énoncé COURT et AUTONOME "
-    "de la sous-question, SANS pastille a./b./c. — la grille numérote les "
-    "lignes),\"correct\":int (indice 0-based de la bonne colonne)}] (2 à 12 "
-    "lignes)}. \"statement\" ne porte que la consigne commune (souvent vide ou "
-    "« Pour chaque affirmation, coche la bonne case. »), jamais les lignes.\n"
-    "2. CASE SIMPLE AVEC RÉPONSE COURTE (\"short_text\", EN LIGNE) : la "
-    "réponse s'insère naturellement au milieu de la phrase ou de l'équation "
-    "(texte à trous) — place le marqueur littéral {{blank}} à cet endroit "
-    "précis dans \"statement\" (UN SEUL {{blank}} ; pour plusieurs cases "
-    "indépendantes dans le même exercice, voir « case à trous » ci-dessous). "
-    "answer.type parmi \"integer\", \"decimal\", \"rational\" (valeur "
-    "[num, den]), \"expression\" (réduite, variable précisée), \"text\" (mot "
-    "exact attendu, ex. « isocèle »).\n"
-    "3. CASE TOUTE LA LARGEUR POUR RÉPONSE MOYENNE (\"short_text\", EN BLOC) : "
-    "même answer.type qu'au format 2, mais la réponse ne s'insère PAS "
-    "naturellement dans une phrase (ex. « Calcule $12+8$. », résultat "
-    "attendu seul) — n'utilise PAS {{blank}}, la case de réponse est ajoutée "
-    "automatiquement après l'énoncé, sur toute la largeur de la colonne.\n"
-    "4. CASE À TROUS (\"multi_blank\") : PLUSIEURS cases de réponse courte "
-    "indépendantes dans le MÊME exercice, quand les sous-questions (a., b., "
-    "c...) sont des phrases ou équations hétérogènes qui NE forment PAS une "
-    "grille régulière (sinon préfère « tableau à remplir »). Place un "
-    "marqueur {{blank}} à CHAQUE endroit où l'élève doit écrire (2 minimum — "
-    "pour une seule case, utilise le format 2 ou 3), dans l'ordre naturel de "
-    "lecture. answer = {\"type\":\"blanks\",\"values\":[{\"type\":\"integer\"|"
-    "\"decimal\"|\"rational\"|\"expression\"|\"text\",\"value\":...}, ...]} "
-    "avec EXACTEMENT une entrée par occurrence de {{blank}}, dans le MÊME "
-    "ordre que leur apparition dans \"statement\".\n"
-    "5. TABLEAU À REMPLIR (\"table_fill\") : quand plusieurs résultats du "
-    "même type forment naturellement une grille (ex. compléter une table de "
-    "valeurs, un tableau de proportionnalité), OU quand un même énoncé "
-    "engendre plusieurs sous-questions STRUCTURELLEMENT IDENTIQUES (même "
-    "forme de phrase, seuls les nombres changent) — c'est le format À "
-    "PRIVILÉGIER pour ces listes régulières plutôt que des sous-questions "
-    "a./b./c. en vrac. Mise en page : un vrai tableau à cadre, CENTRÉ, "
-    "1re colonne = l'énoncé de la ligne (row_labels[i]), colonne(s) suivante(s) "
-    "= la ou les cases à remplir. Règles de rédaction des libellés :\n"
-    "  • row_labels[i] porte l'énoncé COURT et AUTONOME de la ligne, avec le "
-    "trou là où l'élève écrit (ex. « 7 × 8 = », « Périmètre d'un carré de "
-    "côté 5 cm »). NE PRÉFIXE PAS par « a. »/« b. »/« c. » ni par un numéro : "
-    "la grille numérote déjà visuellement les lignes.\n"
-    "  • cols=1 dans le cas dominant (énoncé | réponse). Passe à cols≥2 "
-    "seulement pour une VRAIE grille de valeurs (ex. x en 1re colonne "
-    "\"given\", f(x) à remplir en 2e) : donne alors col_labels pour coiffer "
-    "chaque colonne.\n"
-    "  • cells[i][j] = la réponse attendue de la case (row-major, dans "
-    "l'ordre des lignes puis des colonnes).\n"
-    "  • garde les libellés BREFS : un tableau fin à beaucoup de lignes est "
-    "automatiquement scindé en deux demi-tableaux côte à côte pour gagner de "
-    "la place, ce qui suppose des libellés qui tiennent sur une largeur "
-    "réduite.\n"
-    "\"statement\" ne porte que la consigne commune (souvent très courte, ex. "
-    "« Calcule. », « Complète le tableau. »), tout le détail est dans "
-    "row_labels/col_labels. Si un tableau du manuel imprime déjà certaines "
-    "valeurs (colonne de calcul donnée, seule la colonne résultat est à "
-    "remplir), marque ces cellules \"given\":true — imprimées telles quelles, "
-    "non éditables, non notées (au moins une cellule de la grille doit rester "
-    "non \"given\"). "
-    "C'est AUSSI le format des LISTES de résultats (« tous les diviseurs de "
-    "$24$ », « toutes les solutions ») : une case par réponse attendue, et "
-    "\"unordered\":true — l'élève remplit alors les cases dans l'ordre qu'il "
-    "veut, la correction apparie ses réponses. Prévois EXACTEMENT autant de "
-    "cases que de réponses attendues et dis dans l'énoncé combien il y en a "
-    "(« Il y en a $8$. ») : sans ce nombre, l'élève ne peut pas savoir quand "
-    "s'arrêter. \"unordered\" est ignoré si une cellule est \"given\".\n"
-    "answer = {\"type\":\"table\",\"rows\":int (2-12),\"cols\":int (1-6),"
-    "\"col_labels\":[str]?,\"row_labels\":[str]?,\"unordered\":bool?,"
-    "\"cells\":[[{\"type\":\"integer\"|"
-    "\"decimal\"|\"rational\"|\"expression\"|\"text\",\"value\":...,\"given\":bool?}]]} "
-    "(une ligne = une liste de cellules, \"rational\" a value=[num,den]).\n"
-    "6. MULTI-LIGNE POUR RÉPONSE RAISONNÉE (\"multiline_text\", "
-    "answer.type=\"rubric\") : raisonnement rédigé (obligatoire pour les "
-    "problèmes) — 2 à 5 étapes {description, expected_text, points 1-3}, "
-    "expected_text = ce qu'on doit lire sur la copie, balisé $...$ ; ajoute "
-    "\"lines\" : nombre de lignes de rédaction à prévoir (3-12), PROPORTIONNÉ "
-    "à la longueur attendue de la réponse (pas un nombre fixe) — une "
-    "justification en une phrase mérite 3-4 lignes, un problème à plusieurs "
-    "étapes 8-12.\n"
-    "7. POINTS À RELIER (\"matching\", DERNIER RECOURS avant le tracé, à "
-    "n'utiliser que si aucun des formats ci-dessus ne convient à une tâche "
-    "d'association) : deux listes à relier — answer = {\"type\":\"matching\","
-    "\"left\":[str] (2-6),\"right\":[str] (2-6),\"pairs\":[[i,j]]} (indices "
-    "0-based, chaque élément utilisé une seule fois).\n"
-    "8. FIGURE GÉOMÉTRIQUE, COLORIAGE, DESSIN (\"manual_drawing\", DERNIER "
-    "RECOURS ABSOLU, tous domaines confondus — pas seulement la géométrie : "
-    "construction géométrique, tâche de repérage/coloriage sur une figure "
-    "non géométrique, opération posée en colonnes, ou toute tâche qui ne "
-    "rentre vraiment dans AUCUN des formats 1 à 7 malgré la reformulation) : "
-    "l'élève écrit/trace librement sur la copie, la correction est TOUJOURS "
-    "manuelle, JAMAIS automatique (aucune correction possible par la "
-    "pipeline) ; aucune réponse structurée requise, \"answer\" peut être "
-    "omis. Utilise CE format plutôt que d'omettre l'exercice.\n\n"
-)
-
-# Barème, demandé à la CRÉATION de l'exercice (§ barème). Il vit dans le contrat
-# PARTAGÉ, avec le reste du format, pour la raison habituelle : le validateur qui
-# le lit (_validate_exercise -> grading["bareme_points"]) est partagé lui aussi,
-# et un prompt qui décrirait le champ autrement produirait des barèmes
-# silencieusement remplacés par le repli (services.scoring.fallback_bareme).
-# C'est aussi le prompt que lit le RELECTEUR (indigo_verify) : une seule
-# définition, sinon la relecture réécrirait les barèmes de la génération.
-_BAREME_RULES = (
-    "═══ BARÈME (\"bareme_points\", obligatoire, un par exercice) ═══\n"
-    "\n"
-    "C'est le SEUL barème de la plateforme : ce que l'exercice VAUT en points "
-    "professeur. Il n'existe aucun autre champ de points.\n"
-    "\n"
-    "── Ce que le barème mesure ──\n"
-    "Deux choses, MULTIPLIÉES l'une par l'autre :\n"
-    "1. le TEMPS DE RÉFLEXION d'un élève de la classe (sans compter le temps "
-    "d'écriture) ;\n"
-    "2. la COMPLEXITÉ : nombre d'étapes à enchaîner, méthode à CHOISIR avant "
-    "de calculer, informations à extraire d'un énoncé, résultats "
-    "intermédiaires à réutiliser.\n"
-    "Un PROBLÈME rapporte donc structurellement plus qu'une application "
-    "directe, même à durée égale : y penser coûte plus cher que l'appliquer.\n"
-    "Le barème ne dépend JAMAIS du niveau de l'élève : un élève de niveau 1 à 4 "
-    "peut fournir plus d'effort sur un exercice facile qu'un élève de niveau "
-    "supérieur sur un exercice moyen, et ce n'est pas ce qu'on mesure. Deux "
-    "exercices qui demandent le "
-    "même travail valent le même nombre de points, quel que soit leur "
-    "habillage.\n"
-    "\n"
-    "── Valeurs autorisées ──\n"
-    "Un multiple de 0,125 (un huitième de point) entre 0,125 et 5.\n"
-    "Valeurs utilisables : 0,125 · 0,25 · 0,375 · 0,5 · 0,625 · 0,75 · 0,875 · "
-    "1 · 1,125 · 1,25 … jusqu'à 5.\n"
-    "Le total d'un exercice N'A AUCUNE RAISON de tomber rond : 2,125 est un "
-    "barème parfaitement normal. Tu ne dois JAMAIS modifier un exercice "
-    "(ajouter, retirer ou fusionner une question, une case, une ligne de "
-    "tableau) dans le but d'obtenir un barème rond — ce serait dégrader "
-    "l'exercice pour une raison purement cosmétique. Le pas de 0,125 existe "
-    "exactement pour ça.\n"
-    "\n"
-    "── Méthode : additionner les UNITÉS DE RÉPONSE ──\n"
-    "Un exercice vaut la somme de ce que vaut chacune de ses unités de réponse "
-    "(une case à cocher, une cellule de tableau, un trou, une paire à relier, "
-    "une étape de raisonnement). Le prix d'une unité dépend de la réflexion "
-    "qu'elle demande, PAS du temps de l'écrire :\n"
-    "- 0,125 : la trancher est immédiat (lecture seule, reconnaissance d'une "
-    "forme, case évidente) ;\n"
-    "- 0,25 : une petite vérification mentale, un calcul en une opération ;\n"
-    "- 0,5 : un calcul à poser, une conversion, une comparaison à justifier ;\n"
-    "- 0,75 à 1 : une unité qui demande de choisir une méthode, ou qui "
-    "réutilise un résultat obtenu plus haut ;\n"
-    "- 1 à 2 : une étape de raisonnement rédigée (mise en équation, "
-    "justification, démonstration courte).\n"
-    "\n"
-    "CAS DES QCM À CHOIX MULTIPLES (\"qcm_multiple\", important) : chaque CASE "
-    "compte, pas seulement les bonnes réponses. L'élève est noté sur chaque "
-    "case : cocher une case qu'il fallait cocher rapporte ses points, et "
-    "LAISSER VIDE une case qu'il ne fallait pas cocher rapporte EXACTEMENT "
-    "AUTANT — décider qu'une proposition est fausse est une réponse juste. Le "
-    "barème d'un qcm_multiple est donc le prix d'une case × le NOMBRE TOTAL de "
-    "cases (bonnes et mauvaises réponses confondues).\n"
-    "CAS DU QCM À RÉPONSE UNIQUE (\"qcm_single\") : l'élève ne prend qu'UNE "
-    "décision (laquelle cocher), c'est donc tout ou rien. Son barème est le "
-    "prix d'UNE décision, jamais multiplié par le nombre de propositions.\n"
-    "\n"
-    "── Exemples chiffrés (à suivre à la lettre) ──\n"
-    "- qcm_single, 4 propositions, lire un résultat déjà calculé : 0,25 (UNE "
-    "décision immédiate — surtout pas 4 × quelque chose).\n"
-    "- qcm_single, 4 propositions, il faut poser l'opération pour trancher : "
-    "0,5.\n"
-    "- qcm_single, 4 propositions, il faut choisir une méthode avant de "
-    "calculer : 1.\n"
-    "- qcm_multiple 4 cases, reconnaître une écriture fractionnaire déjà vue : "
-    "4 × 0,125 = 0,5.\n"
-    "- qcm_multiple 4 cases, chaque case demande un petit calcul mental pour "
-    "trancher : 4 × 0,25 = 1.\n"
-    "- qcm_multiple 6 cases, chaque case demande de poser une opération : "
-    "6 × 0,25 = 1,5.\n"
-    "- qcm_multiple 3 cases dont chacune exige d'appliquer une propriété du "
-    "cours : 3 × 0,5 = 1,5.\n"
-    "- qcm_multiple « coche les affirmations vraies », 5 cases, réponse "
-    "immédiate à chacune : 5 × 0,125 = 0,625.\n"
-    "- Grille cochée 4 lignes × 2 colonnes (une décision par ligne, calcul "
-    "mental) : 4 × 0,25 = 1.\n"
-    "- Relier 4 expressions à 4 résultats, calcul en une opération chacun : "
-    "4 × 0,25 = 1.\n"
-    "- Une seule case de réponse, résultat d'une opération à poser : 0,5.\n"
-    "- Une seule case, mais il faut d'abord choisir la bonne méthode : 1.\n"
-    "- Tableau de 6 cellules à compléter, une multiplication par cellule : "
-    "6 × 0,25 = 1,5.\n"
-    "- Tableau de 5 cellules, chaque cellule est une conversion à poser : "
-    "5 × 0,5 = 2,5.\n"
-    "- Phrase à trous, 3 trous, chacun demande une lecture attentive de "
-    "l'énoncé : 3 × 0,25 = 0,75.\n"
-    "- Problème court : 2 étapes enchaînées, réponse rédigée : 1 + 1 = 2.\n"
-    "- Problème complet : extraire les données, mettre en équation, résoudre, "
-    "conclure par une phrase : 0,5 + 1,25 + 1 + 0,375 = 3,125 (barème non "
-    "rond : c'est NORMAL, on ne l'ajuste pas).\n"
-    "- Énigme demandant une recherche par essais successifs puis une "
-    "justification : 4,5.\n"
-    "- Tracé/construction géométrique en 3 gestes (report de longueur, "
-    "perpendiculaire, nommage) : 3 × 0,5 = 1,5.\n"
-    "\n"
-    "── Sous-questions (exercice \"composite\") ──\n"
-    "CHAQUE partie porte SON PROPRE \"bareme_points\", calculé par la même "
-    "méthode : c'est une question à part entière pour l'élève. Ne donne pas de "
-    "barème global à l'exercice composite — la plateforme fait la somme.\n"
-    "Exemple : a. QCM 4 cases immédiates (0,5) · b. une case, calcul à poser "
-    "(0,5) · c. raisonnement rédigé en 2 étapes (2) → l'exercice vaut 3.\n"
-    "\n"
-)
-
-# Mise en ligne de l'énoncé (§ services/statement.py). Dans le contrat PARTAGÉ,
-# comme le barème et pour la même raison : c'est `statement.normalize` qui lit
-# ces sauts, et elle est partagée. Un prompt qui décrirait la règle autrement
-# produirait des énoncés d'un seul tenant, silencieusement — le rendu n'a aucun
-# moyen de deviner après coup où la ligne aurait dû tomber.
-_LAYOUT_RULES = (
-    "MISE EN LIGNE DE L'ÉNONCÉ (obligatoire) : \"statement\" est un texte à "
-    "PLUSIEURS LIGNES, séparées par des sauts de ligne littéraux (\\n dans le "
-    "JSON). Le saut de ligne fait partie de l'énoncé : c'est lui qui le rend "
-    "lisible. Va à la ligne à chaque fois que le sens change de niveau :\n"
-    "- après la phrase de contexte, avant la liste des données ;\n"
-    "- une donnée par ligne dans une énumération (chaque tiret sur SA ligne) ;\n"
-    "- avant la question/consigne finale (« Coche… », « Calcule… ») ;\n"
-    "- avant CHAQUE sous-question a., b., c. — sans exception : une "
-    "sous-question ne partage JAMAIS sa ligne avec la précédente. Écris "
-    "l'étiquette en tête de ligne (« a. », « b. »…), elle sera imprimée en "
-    "pastille.\n"
-    "N'écris pas de ligne vide, ne numérote pas l'exercice, n'ajoute ni titre "
-    "ni « Exercice 1 » : la plateforme s'en charge.\n"
-    "Exemple d'énoncé BIEN mis en lignes (les \\n sont réels) :\n"
-    "\"Un randonneur parcourt un sentier de grande randonnée en quatre "
-    "jours :\\n- Jour 1 : $12{,}4\\\\ \\\\text{km}$\\n- Jour 2 : "
-    "$9{,}8\\\\ \\\\text{km}$\\n- Jour 3 : $15{,}1\\\\ \\\\text{km}$\\n"
-    "- Jour 4 : $7{,}3\\\\ \\\\text{km}$\\nCoche toutes les affirmations qui "
-    "sont exactes.\"\n"
-    "Le MÊME énoncé d'un seul tenant (« ... quatre jours : - Jour 1 : ... "
-    "- Jour 2 : ... Coche toutes les affirmations ») est REFUSÉ : il est "
-    "illisible.\n\n"
-)
-
-# Rédaction des phrases à trous. C'est une règle de LANGUE, pas de format : le
-# validateur ne peut pas la vérifier (une phrase alambiquée est du français
-# valide), seuls les exemples la portent — d'où leur présence ici plutôt qu'un
-# contrôle dans _validate_exercise.
-_BLANK_WRITING_RULES = (
-    "RÉDACTION DES PHRASES À TROUS ({{blank}}) : la case se lit DANS la phrase, "
-    "comme un mot manquant. Écris donc une phrase de français naturelle, à la "
-    "voix active, dont la case est le complément — jamais une périphrase "
-    "construite autour de « Le nombre de… est de ». Mets une sous-question par "
-    "ligne (cf. MISE EN LIGNE).\n"
-    "MARQUEUR — impératif : la case s'écrit EXACTEMENT « {{blank}} », en toutes "
-    "lettres, dans le fil du texte. JAMAIS le mot « blank » seul, jamais entre "
-    "simples accolades « {blank} », et surtout JAMAIS à l'intérieur d'une "
-    "formule $...$ : « {{blank}} » est du TEXTE, il reste HORS des bornes $...$. "
-    "Un nombre collé à la case s'écrit donc « $85${{blank}} » (le nombre en "
-    "formule, la case en texte juste après) et NON « $85\\text{blank}$ » ni "
-    "« $85blank$ » — sinon la case ne s'imprime pas et « blank » s'affiche en "
-    "toutes lettres dans l'énoncé.\n"
-    "À NE PAS ÉCRIRE -> À ÉCRIRE :\n"
-    "- « Le nombre de plaques qu'il peut remplir complètement est de "
-    "{{blank}} » -> « Le boulanger peut remplir {{blank}} plaques de "
-    "cuisson. »\n"
-    "- « Le nombre de croissants restants qu'il placera sur une dernière "
-    "plaque est de {{blank}} » -> « Il restera {{blank}} croissant(s) sur la "
-    "dernière plaque. »\n"
-    "- « Le nombre total de plaques qu'il doit utiliser au minimum pour faire "
-    "cuire tous les croissants est de {{blank}} » -> « Il doit utiliser au "
-    "minimum {{blank}} plaques pour cuire tous les croissants. »\n"
-    "Chaque phrase reste courte et se suffit à elle-même, la case tombe au "
-    "milieu ou à la fin, et l'unité (si elle est connue) est écrite APRÈS la "
-    "case, pas dans la case.\n\n"
-)
-
-# Une case = une réponse. Règle de CORRECTION avant d'être une règle de
-# rédaction : le moteur compare une case à UNE valeur attendue (services.grading),
-# une case qui en contient trois ne peut être ni notée automatiquement, ni notée
-# partiellement — l'élève qui en trouve deux sur trois n'a rien. Le validateur ne
-# peut pas la vérifier (« 2, 3 et 5 » est un texte valide), d'où sa place ici.
-_ONE_ANSWER_PER_BOX_RULES = (
-    "UNE CASE = UNE SEULE RÉPONSE (règle absolue) : ne demande JAMAIS à l'élève "
-    "d'écrire plusieurs réponses dans la même case de réponse. Sont INTERDITES "
-    "les consignes du genre « sépare les valeurs par des virgules », « donne les "
-    "deux solutions dans la case », « écris la liste ». Une case contenant "
-    "plusieurs réponses ne peut être notée ni automatiquement, ni partiellement.\n"
-    "À la place, un TABLEAU À REMPLIR (\"table_fill\") avec UNE case par réponse "
-    "attendue, et \"unordered\":true si l'ordre des réponses n'a pas "
-    "d'importance. Deux précautions dans l'énoncé :\n"
-    "- DIS COMBIEN il y a de réponses (« Il y a $8$ diviseurs. », « Cette "
-    "équation a $2$ solutions. ») : l'élève ne peut pas le deviner, et le "
-    "nombre de cases le lui soufflerait de toute façon ;\n"
-    "- si le nombre exact fait partie de ce qui est cherché, prévois quelques "
-    "cases de plus et écris-le (« Tu n'utiliseras peut-être pas toutes les "
-    "cases. ») — les cases laissées vides ne sont alors pas comptées justes, "
-    "donc n'en mets pas plus de deux en trop.\n"
-    "À NE PAS ÉCRIRE -> À ÉCRIRE :\n"
-    "- « Donne tous les diviseurs de $24$, séparés par des virgules. » "
-    "(short_text) -> « Écris tous les diviseurs de $24$, un par case. Il y en a "
-    "$8$. » (table_fill, 8 cases, \"unordered\":true)\n"
-    "- « Quelles sont les deux solutions ? » (une seule case) -> « Écris les "
-    "deux solutions, une par case. » (table_fill, 2 cases, "
-    "\"unordered\":true)\n"
-    "- « Range ces nombres dans l'ordre croissant. » -> table_fill AUSSI, mais "
-    "\"unordered\":false : ici la place de chaque réponse EST la réponse.\n"
-    "Ne mets \"unordered\":true que si la liste attendue est UNIQUE. Une "
-    "consigne dont plusieurs listes différentes seraient justes (« cite trois "
-    "multiples de $7$ ») n'est pas corrigeable : reformule-la pour que la "
-    "réponse soit unique (« les trois plus petits multiples de $7$ »).\n"
-    "Cette règle vaut AUSSI pour les cases d'un tableau, les cases à trous "
-    "({{blank}}) et les sous-questions d'un composite : partout où l'élève "
-    "écrit, il écrit UNE réponse.\n\n"
-)
-
-_FIGURE_RULES = (
-    "FIGURES : si une figure aide (géométrie, droite graduée, repère), ajoute "
-    "\"figure\": {\"type\": \"rectangle\"|\"triangle\"|\"circle\"|\"angle\"|"
-    "\"number_line\"|\"coordinate_plane\", \"params\": {...}} avec les MÊMES valeurs "
-    "que l'énoncé. Types de params : rectangle{length,width,unit,show_diagonal} ; "
-    "triangle{base,height,unit,right_angle_at} ; circle{radius,unit,show_diameter} ; "
-    "angle{degrees,label} ; number_line{min,max,points:[{value,label}]} ; "
-    "coordinate_plane{points:[{x,y,label}],grid}.\n\n"
-)
-
-_JSON_CONTRACT = (
-    "Réponds UNIQUEMENT en JSON strictement valide :\n"
-    '{"exercises":[{"kind":"application"|"probleme","bareme_points":number '
-    "(multiple de 0,125 entre 0,125 et 5, cf. BARÈME),"
-    '"statement":str,"correction":str '
-    "(corrigé TRÈS SUCCINCT, 1 à 3 lignes au maximum, jamais une résolution "
-    "pas-à-pas ; formules en $...$ et sauts de ligne \\n comme dans statement ; "
-    "voir les consignes de rédaction pour son contenu),"
-    '"response_type":"short_text"|"qcm_single"|"qcm_multiple"|"checkbox_grid"|'
-    '"multi_blank"|"multiline_text"|"table_fill"|"matching"|"manual_drawing"|"composite",'
-    '"choices":[str]?,"answer":{"type":"integer"|"decimal"|"rational"|"expression"|'
-    '"text"|"choice"|"grid"|"rubric"|"table"|"blanks"|"matching"|"composite","value":...,"variable":str?,'
-    '"parts":[{"response_type":str,"statement":str,"bareme_points":number '
-    "(le barème de CETTE sous-question, cf. BARÈME),"
-    '"choices":[str]?,"answer":{...}}]?,'
-    '"correct":[int]?,"cols":[str]?,"rows":[{"label":str,"correct":int}]?,'
-    '"steps":[{"description":str,"expected_text":str,"points":int}]?,'
-    '"lines":int?,"col_labels":[str]?,"row_labels":[str]?,"unordered":bool?,'
-    '"cells":[[{"type":str,"value":...}]]?,"values":[{"type":str,"value":...}]?,'
-    '"left":[str]?,"right":[str]?,"pairs":[[int,int]]?},'
-    '"figure":{...}?,"source_blocks":[int]?}]}'
-)
-
-
-def format_contract(intro: str, *, geometry_rules: str = "") -> str:
-    """Bloc de prompt décrivant le contrat de sortie attendu par
-    `_validate_exercise` : menu des 8 formats de réponse, barème, mise en
-    lignes, une case = une réponse, rédaction des phrases à trous, figures,
-    règles LaTeX, schéma JSON. `intro` cadre la MISSION de la pipeline appelante (adapter un exercice
-    existant vs en inventer un) ; tout le reste est commun, et doit le rester —
-    un prompt qui décrirait le contrat autrement que le validateur produit des
-    rejets silencieux."""
-    return (intro + _FORMAT_MENU + geometry_rules + _BAREME_RULES
-            + _LAYOUT_RULES + _ONE_ANSWER_PER_BOX_RULES + _BLANK_WRITING_RULES
-            + _FIGURE_RULES + _GEN_FORMAT_RULES + "\n\n" + _JSON_CONTRACT)
-
-
-_GEOMETRY_RULES = (
-    "GÉOMÉTRIE (impératif absolu, sauf format \"manual_drawing\") : l'élève ne trace, "
-    "ne construit, ne dessine et ne place JAMAIS rien — sa copie est scannée, seuls du "
-    "texte et des cases cochées sont lus. Les tâches possibles : lire/exploiter une "
-    "figure fournie, calculer (longueur, aire, angle, périmètre), justifier une "
-    "propriété en une ou deux phrases, reconnaître (QCM). Toute donnée géométrique "
-    "utile doit figurer dans l'énoncé ET, si pertinent, sur la figure. N'utilise "
-    "\"manual_drawing\" qu'en dernier recours, pour une construction qu'aucune "
-    "reformulation en QCM/texte ne peut évaluer.\n\n"
-)
-
-
 # ================================================================ banque
 
 # Source des sujets de l'assistant « Créer un sujet » : la banque telle qu'elle
@@ -1445,58 +972,39 @@ _GEOMETRY_RULES = (
 BANK_SOURCE = "bank"
 
 
+# Cartes de remplissage (petites : un calcul, un QCM court) de l'ancienne création
+# Gemini, retirée le 04/12 : celles qui restent en banque sont exclues de la sélection
+# normale et ne servent qu'à combler un bas de page (cf. filler_bank_rows).
+FILLER_KIND = "filler"
+
+
 def ensure_bank(db: Session, competency: Competency, level: int,
-                source: str = "sesamaths") -> list[GeneratedExercise]:
-    """Garantit une banque d'exercices actifs pour (compétence, niveau).
+                source: str = BANK_SOURCE) -> list[GeneratedExercise]:
+    """Exercices actifs en banque pour (compétence, niveau), sans jamais rien générer.
 
-    Deux sources actives, chacune avec son pool séparé et sa propre notion de
-    « banque suffisante » — c'est pourquoi il n'y a pas de cible commune ici :
-    - `source="sesamaths"` (services.sesamaths) : extraction du manuel scolaire.
-      Le pool est celui de la Série, fini : on prend tout, il n'y a rien à
-      viser ;
-    - `source="gemini"` (services.gemini_gen) : création par LLM. Le pool est
-      infini : on appelle par lots jusqu'à `settings.gemini_bank_target`.
+    - `source="bank"` (assistant « Créer un sujet ») : TOUT ce qui est en banque,
+      quelle que soit sa provenance, hors cartes de remplissage ;
+    - `source="indigo"` : le pool publié (cf. services.indigo).
 
-    La génération DeepSeek (`source` "auto") a été retirée (16/07) : plus
-    aucun repli silencieux sur du contenu inventé sans pipeline assumée."""
-    if source == "sesamaths":
-        from . import sesamaths
-        return sesamaths.ensure_bank(db, competency, level)
-    if source == "gemini":
-        from . import gemini_gen
-        return gemini_gen.ensure_bank(db, competency, level)
+    Les sources « sesamaths » et « gemini » (extraction et création dans l'app) ont
+    été retirées le 04/12 ; un ancien sujet qui les nomme encore retombe, comme
+    « auto », sur la banque entière (cf. bank_rows_near_level)."""
     if source == "indigo":
-        # pool fini, publié en dur (aucune génération) — cf. services.indigo
         from . import indigo
         return indigo.published_rows(db, competency, level)
     if source == BANK_SOURCE:
-        # assistant « Créer un sujet » : TOUT ce qui est en banque, quelle que
-        # soit sa provenance, sans jamais rien générer — exactement ce que le
-        # mode manuel propose au glisser-déposer. Les cartes de remplissage
-        # Gemini restent hors de la sélection normale (cf. filler_bank_rows).
-        from .gemini_gen import FILLER_KIND
         return (db.query(GeneratedExercise)
                 .filter(GeneratedExercise.competency_id == competency.id,
                         GeneratedExercise.difficulty_level == level,
                         GeneratedExercise.status == "active",
                         GeneratedExercise.kind != FILLER_KIND).all())
-    raise NotImplementedError(
-        f"Génération d'exercices source={source!r} désactivée : seules "
-        "l'extraction Sésamaths (source=\"sesamaths\"), la création Gemini "
-        "(source=\"gemini\") et le manuel Indigo (source=\"indigo\") sont actives.")
+    raise NotImplementedError(f"Source d'exercices {source!r} retirée : seules "
+                              "« bank » et « indigo » sont actives.")
 
 
 def _source_pool(source: str) -> tuple[str, ...] | None:
     """Valeurs de GeneratedExercise.source appartenant à `source` — None si la
-    source n'a pas de pool dédié (ne jamais filtrer au hasard). Les pools ne se
-    mélangent pas : un sujet « Gemini » ne doit jamais servir un exercice tiré
-    du manuel, et réciproquement."""
-    if source == "sesamaths":
-        from .sesamaths import SOURCE_POOL
-        return SOURCE_POOL
-    if source == "gemini":
-        from .gemini_gen import SOURCE
-        return (SOURCE,)
+    source n'a pas de pool dédié (ne jamais filtrer au hasard)."""
     if source == "indigo":
         from .indigo import PUBLISHED_SOURCES
         return PUBLISHED_SOURCES
@@ -1504,12 +1012,12 @@ def _source_pool(source: str) -> tuple[str, ...] | None:
 
 
 def bank_rows_near_level(db: Session, competency: Competency, level: int,
-                         source: str = "sesamaths",
+                         source: str = BANK_SOURCE,
                          exclude_kinds: tuple[str, ...] = ()
                          ) -> tuple[list[GeneratedExercise], int]:
-    """Comme pick_exercise, mais retourne toute la banque du niveau le plus
-    proche disponible (pour une sélection en aval équilibrée par type de
-    réponse, cf. services.distribution). `source` : voir ensure_bank.
+    """Toute la banque du niveau le plus proche disponible (pour une sélection en
+    aval équilibrée par type de réponse, cf. services.distribution). `source` : voir
+    ensure_bank ; une source retirée lit la banque entière.
 
     `exclude_kinds` (ex. « probleme ») est appliqué AVANT de juger un niveau
     vide : un niveau qui ne contient que des problèmes doit laisser la main au
@@ -1518,16 +1026,9 @@ def bank_rows_near_level(db: Session, competency: Competency, level: int,
     for candidate in sorted(DIFFICULTY_LEVELS, key=lambda l: abs(l - level)):
         try:
             rows = ensure_bank(db, competency, candidate, source=source)
-        except Exception as e:
-            # Échec PROPRE à la source (manuel Sésamath introuvable, compétence
-            # de géométrie refusée par Gemini…) : message clair et actionnable,
-            # remonté tel quel. Inutile d'essayer les autres niveaux (la cause
-            # ne dépend pas du niveau) et surtout PAS de repli silencieux sur
-            # une banque d'une autre provenance.
-            from .gemini_gen import GeminiGenerationError
-            from .sesamaths import SesamathsExtractionError
-            if isinstance(e, (SesamathsExtractionError, GeminiGenerationError)):
-                raise
+        except Exception:
+            # source retirée (NotImplementedError) ou pool illisible : la banque
+            # elle-même, filtrée sur le pool de la source s'il existe
             q = db.query(GeneratedExercise).filter_by(
                 competency_id=competency.id, difficulty_level=candidate, status="active")
             if pool is not None:
@@ -1541,30 +1042,22 @@ def bank_rows_near_level(db: Session, competency: Competency, level: int,
 
 
 def filler_bank_rows(db: Session, competency: Competency, level: int,
-                     source: str = "sesamaths") -> list[GeneratedExercise]:
-    """Cartes de remplissage (petites : un calcul, un QCM court) pour combler
-    les bas de page — cf. services.generation. Propres à la CRÉATION Gemini
-    (pool infini) : la source Sésamaths, finie, n'en a pas. Ne déclenche AUCUNE
-    génération : le remplissage est créé par gemini_gen.ensure_bank en même
-    temps que les exercices classiques, donc déjà en banque au moment de
-    composer le sujet. Retourne [] si rien (source sans remplissage, ou banque
-    pas encore constituée)."""
-    # sources à pool FINI (extraction manuel) : pas de cartes de remplissage
+                     source: str = BANK_SOURCE) -> list[GeneratedExercise]:
+    """Cartes de remplissage déjà en banque (créées par l'ancienne pipeline Gemini), au
+    niveau le plus proche, pour combler les bas de page (cf. services.generation). Ne
+    génère rien ; [] pour une source à pool fini (Indigo, Sésamath)."""
     if source in ("sesamaths", "indigo"):
         return []
-    from .gemini_gen import filler_rows
     for candidate in sorted(DIFFICULTY_LEVELS, key=lambda l: abs(l - level)):
-        rows = filler_rows(db, competency, candidate)
+        rows = (db.query(GeneratedExercise)
+                .filter(GeneratedExercise.competency_id == competency.id,
+                        GeneratedExercise.difficulty_level == candidate,
+                        GeneratedExercise.status == "active",
+                        GeneratedExercise.source == "gemini",
+                        GeneratedExercise.kind == FILLER_KIND).all())
         if rows:
             return rows
     return []
-
-
-def pick_exercise(db: Session, competency: Competency, level: int,
-                  seed: int) -> GeneratedExercise:
-    """Choisit un exercice de banque, en générant si nécessaire."""
-    rows, _ = bank_rows_near_level(db, competency, level)
-    return rows[seed % len(rows)]
 
 
 def ensure_catalog_ref(db: Session, competency: Competency) -> ExerciseCatalog:
@@ -1588,6 +1081,3 @@ def ensure_catalog_ref(db: Session, competency: Competency) -> ExerciseCatalog:
                               weight=1.0, evidence_strength=1.0))
     return row
 
-
-__all__ = ["ensure_bank", "pick_exercise",
-           "student_level_to_difficulty"]

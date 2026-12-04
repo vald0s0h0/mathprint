@@ -53,7 +53,7 @@ Résumé en ligne de commande pour un déploiement Docker Compose classique :
 ```bash
 cp .env.example .env   # DB_PASSWORD (seul secret requis), MATHPRINT_VERSION
 docker compose up -d
-# services : db (PostgreSQL), queue (Redis), api/web (ghcr.io/vald0s0h0/mathprint-*)
+# services : db (PostgreSQL), api/web (ghcr.io/vald0s0h0/mathprint-*)
 # mise à jour : cron/tâche planifiée → scripts/nas-update.sh
 ```
 

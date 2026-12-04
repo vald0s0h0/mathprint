@@ -5,7 +5,7 @@
 // authentifié, puis on l'affiche via une URL d'objet (blob), révoquée au démontage.
 import { Box } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import { getToken } from '../api'
+import { authBlob } from '../api'
 
 export function useAuthenticatedImageUrl(src: string | null | undefined, reloadKey?: number | string) {
   const [url, setUrl] = useState<string | null>(null)
@@ -16,14 +16,12 @@ export function useAuthenticatedImageUrl(src: string | null | undefined, reloadK
     let cancelled = false
     let obj: string | null = null
     setErr(false); setUrl(null)
-    const token = getToken()
     // cache-buster quand reloadKey change (ex. après édition d'une figure) : force des
     // octets frais même si le fichier a le même chemin (sinon 304 = image figée).
     const fetchUrl = reloadKey != null
       ? src + (src.includes('?') ? '&' : '?') + '_r=' + encodeURIComponent(String(reloadKey))
       : src
-    fetch(fetchUrl, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+    authBlob(fetchUrl, { cache: 'no-store' })
       .then((b) => { if (cancelled) return; obj = URL.createObjectURL(b); setUrl(obj) })
       .catch(() => { if (!cancelled) setErr(true) })
     return () => { cancelled = true; if (obj) URL.revokeObjectURL(obj) }

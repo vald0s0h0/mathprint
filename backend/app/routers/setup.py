@@ -14,8 +14,9 @@ from ..services.security import hash_password, make_token
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
-ALLOWED_PROVIDERS = {"mathpix", "deepseek-flash", "deepseek-pro", "anthropic",
-                     "mistral", "gemini"}
+# Mistral OCR et Gemini ne servaient qu'à l'ancienne fabrication d'exercices dans
+# l'app, retirée le 04/12 : plus de clé à configurer.
+ALLOWED_PROVIDERS = {"mathpix", "deepseek-flash", "deepseek-pro", "anthropic"}
 
 
 class ProviderSetupIn(BaseModel):

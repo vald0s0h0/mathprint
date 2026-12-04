@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ...models import Assessment, GeneratedExercise, IndigoExercise, Sujet, User
 from .. import scoring
-from . import assemble, bank, catalog, planner
+from . import assemble, bank, catalog
 
 EDITABLE_KEYS = ("feedback", "blank_feedback", "fallback_feedback", "correct_feedback")
 
@@ -365,6 +365,13 @@ def clone_ready(db: Session, source: Sujet, draft: Sujet) -> None:
             if it.get("source") in ("new", "adapt"):
                 it["source"] = "bank"
             it.pop("draft_slot", None)
+    # le plan repris impose sa forme : pages, modes et versions (niveaux ou paliers) ;
+    # les guides, l'anti-triche et la note restent ceux du professeur
+    theirs = source.settings_json or {}
+    draft.settings_json = {**(draft.settings_json or {}),
+                           **{k: theirs[k] for k in ("pages", "modes", "diff", "n_levels") if k in theirs}}
+    draft.competency_ids_json = list(source.competency_ids_json or draft.competency_ids_json or [])
+    draft.title = source.title or draft.title
     draft.source_sujet_id = source.id
     draft.status = "ready"
     draft.progress_json = {"step": "pret", "message": "Sujet prêt repris, sans appel à l'IA"}
@@ -376,6 +383,9 @@ def validate(db: Session, sujet: Sujet, user: User | None, *, dates: dict | None
         raise ValueError("Le sujet n'est pas prêt")
     if not any(it.get("exercise_id") for v in sujet.plan_json or [] for it in v.get("items", [])):
         raise ValueError("Le sujet n'a aucun exercice")
+    # Avant de publier : chaque classe doit pouvoir recevoir sa passation. Sinon le sujet
+    # serait publié sans copie, et plus jamais validable.
+    assemble.check_classes(db, sujet)
     from .worker import fit_plan
     fit_plan(db, sujet)               # une retouche a pu changer une hauteur : le sujet doit tenir
     published = []
@@ -397,6 +407,3 @@ def weekly_count(db: Session, user_id: str | None) -> int:
                any(it.get("source") in ("new", "adapt") or it.get("draft_slot")
                    for v in s.plan_json or [] for it in v.get("items", [])))
 
-
-def plan_summary(plan: list[dict]) -> dict:
-    return planner.summary(plan)

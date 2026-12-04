@@ -99,10 +99,6 @@ def label(code: str) -> str:
     return str((_load("commun").get(code) or {}).get("libelle") or "")
 
 
-def codes_with_aide(subject: str = "math") -> set[str]:
-    return set(_load(subject))
-
-
 def aide_problems(code: str, entry) -> list[str]:
     """Problèmes d'une entrée du fichier d'aides ; liste vide si elle est conforme."""
     if not isinstance(entry, dict):

@@ -149,6 +149,11 @@ def _fill_entries(db, sujet: Sujet) -> list[dict]:
     s = sujet.settings_json or {}
     if sujet.kind in ("probleme", "examen", "remediation"):
         return []
+    pending = lambda it: (it.get("source") in ("new", "adapt")  # noqa: E731
+                          and not it.get("exercise_id") and it.get("fill"))
+    if (sujet.progress_json or {}).get("fill_planned"):
+        # reprise après une coupure : le comblement est déjà au plan, ne pas l'ajouter deux fois
+        return _entries(sujet, pending)
     from .catalog import allowed_modes
     modes = allowed_modes(sujet.kind, s.get("modes") or [])
     pages = int(s.get("pages") or 1)
@@ -160,8 +165,7 @@ def _fill_entries(db, sujet: Sujet) -> list[dict]:
     for it in (x for v in plan for x in v["items"]):
         if it.get("exercise_id"):
             bank.used.update(bank.family(r) for r in bank.rows if r.id == it["exercise_id"])
-    entries_items = []
-    for vi, version in enumerate(plan):
+    for version in plan:
         items = version["items"]
         added_new = 0
         for _ in range(10):
@@ -190,11 +194,12 @@ def _fill_entries(db, sujet: Sujet) -> list[dict]:
         for n, it in enumerate(items, start=1):
             it["n"] = n
         version["items"] = items
-        entries_items.append(vi)
     sujet.plan_json = plan
+    progress = dict(sujet.progress_json or {})
+    progress["fill_planned"] = True
+    sujet.progress_json = progress
     db.commit()
-    return _entries(sujet, lambda it: it.get("source") in ("new", "adapt") and not it.get("exercise_id")
-                    and it.get("fill"))
+    return _entries(sujet, pending)
 
 
 def process(sujet_id: str) -> None:
@@ -261,9 +266,26 @@ def process(sujet_id: str) -> None:
         db.close()
 
 
+def _restore(sujet: Sujet, version_index: int, n: int, reason: str) -> None:
+    """Réécriture refusée ou interrompue : la carte d'avant revient, telle quelle."""
+    plan = [dict(v, items=[dict(it) for it in v.get("items", [])]) for v in sujet.plan_json or []]
+    back = next((it for it in plan[version_index]["items"] if it["n"] == n), None) \
+        if version_index < len(plan) else None
+    if back is None:
+        return
+    if "exercise_id_before" in back:
+        back["exercise_id"] = back.pop("exercise_id_before")
+    if "source_before" in back:
+        back["source"] = back.pop("source_before")
+    back["status"] = "written"
+    back["rewrite_failed"] = reason[:300]
+    sujet.plan_json = plan
+
+
 def rewrite(sujet_id: str, version_index: int, n: int, instruction: str) -> None:
     """« Demander à l'IA » sur une carte de l'aperçu : la carte (ou l'adaptation d'une
-    carte de la banque) est réécrite seule, dans le contexte du sujet."""
+    carte de la banque) est réécrite seule, dans le contexte du sujet. Un échec rend la
+    carte d'avant, jamais un emplacement vide."""
     from . import writer
     db = SessionLocal()
     try:
@@ -272,13 +294,14 @@ def rewrite(sujet_id: str, version_index: int, n: int, instruction: str) -> None
             return
         plan = [dict(v, items=[dict(it) for it in v.get("items", [])]) for v in sujet.plan_json or []]
         item = next(it for it in plan[version_index]["items"] if it["n"] == n)
-        item.update(source="adapt" if item.get("source") == "bank" else item.get("source"),
-                    ask=instruction, status="rewriting")
-        if item["source"] == "adapt" and not item.get("draft_slot"):
-            pass                 # la carte de la banque reste la base de l'adaptation
+        item.pop("rewrite_failed", None)
         old_draft = item.get("draft_slot")
+        item["source_before"] = item.get("source")
         item["exercise_id_before"] = item.get("exercise_id")
+        # une carte de la banque reste la base de l'adaptation : son id est gardé
+        item["source"] = "adapt" if item.get("source") == "bank" else item.get("source")
         item["exercise_id"] = item["exercise_id"] if item["source"] == "adapt" and not old_draft else None
+        item.update(ask=instruction, status="rewriting")
         sujet.plan_json = plan
         sujet.status = "writing"
         db.commit()
@@ -289,24 +312,30 @@ def rewrite(sujet_id: str, version_index: int, n: int, instruction: str) -> None
                                    report_cb=lambda s, m: set_step(db, sujet, s, m))
         if entries[0]["slot"] in result["written"]:
             _apply(db, sujet, entries, result)
-            fit_plan(db, sujet)
-        else:
-            plan = [dict(v, items=[dict(it) for it in v.get("items", [])]) for v in sujet.plan_json or []]
-            back = next(it for it in plan[version_index]["items"] if it["n"] == n)
-            back["exercise_id"] = back.get("exercise_id_before")
-            back["status"] = "written"
-            back["rewrite_failed"] = result["failed"].get(entries[0]["slot"], "échec")
+            plan = copy.deepcopy(sujet.plan_json or [])
+            for it in plan[version_index]["items"]:
+                if it["n"] == n:
+                    it.pop("exercise_id_before", None)
+                    it.pop("source_before", None)
             sujet.plan_json = plan
+            db.commit()
+            fit_plan(db, sujet)
+            message = f"Carte {n} réécrite"
+        else:
+            _restore(sujet, version_index, n, result["failed"].get(entries[0]["slot"], "échec"))
+            message = f"Réécriture de la carte {n} refusée : la carte d'avant est gardée"
         sujet.status = "ready"
-        set_step(db, sujet, "pret", "Carte réécrite")
+        set_step(db, sujet, "pret", message)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         logger.exception("Réécriture %s", sujet_id)
         db.rollback()
         sujet = db.get(Sujet, sujet_id)
         if sujet is not None:
+            _restore(sujet, version_index, n, f"réécriture impossible : {exc}")
             sujet.status = "ready"
             progress = dict(sujet.progress_json or {})
             progress["message"] = f"Réécriture impossible : {str(exc)[:200]}"
+            progress["step"] = "pret"
             sujet.progress_json = progress
             db.commit()
     finally:
@@ -343,6 +372,26 @@ def _next_sujet(db) -> str | None:
     return None
 
 
+_PRUNE_EVERY_S = 6 * 3600
+_last_prune = 0.0
+
+
+def _prune_runs() -> None:
+    """Dossiers de runs des sujets publiés depuis plus de 7 jours (writer.prune_runs)."""
+    global _last_prune
+    if time.monotonic() - _last_prune < _PRUNE_EVERY_S:
+        return
+    _last_prune = time.monotonic()
+    from .writer import prune_runs
+    db = SessionLocal()
+    try:
+        removed = prune_runs(db)
+        if removed:
+            logger.info("Sujets : %s dossier(s) de run effacé(s)", len(removed))
+    finally:
+        db.close()
+
+
 def _loop() -> None:
     while True:
         try:
@@ -358,6 +407,7 @@ def _loop() -> None:
             if nxt:
                 process(nxt)
                 continue
+            _prune_runs()                     # seulement quand la file est vide
         except Exception:  # noqa: BLE001
             logger.exception("File des sujets")
         _WAKE.wait(timeout=30)
@@ -368,7 +418,16 @@ def resume(db) -> int:
     """Au démarrage : un sujet coupé en pleine écriture repart de sa dernière étape."""
     count = 0
     for s in db.query(Sujet).filter(Sujet.status == "writing"):
-        s.status = "queued"
+        rewriting = [(vi, it["n"]) for vi, v in enumerate(s.plan_json or [])
+                     for it in v.get("items", []) if it.get("status") == "rewriting"]
+        if rewriting:
+            # une réécriture de carte (file en mémoire) est perdue au redémarrage : la
+            # carte d'avant revient et le sujet redevient prêt
+            for vi, n in rewriting:
+                _restore(s, vi, n, "réécriture interrompue par un redémarrage")
+            s.status = "ready"
+        else:
+            s.status = "queued"
         count += 1
     db.commit()
     return count

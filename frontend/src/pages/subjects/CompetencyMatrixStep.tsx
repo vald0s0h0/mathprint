@@ -14,6 +14,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
 import { masteryColor } from '../../utils/mastery'
 import MathText from '../../components/MathText'
+import { count } from '../../utils/plural'
 
 type ClassRef = { id: string; name: string }
 type CompRow = {
@@ -26,6 +27,7 @@ export type Matrix = { classes: ClassRef[]; domains: DomainGroup[] }
 
 export default function CompetencyMatrixStep({
   gradeLevel, classId, subjectId = 'math', groupId, selected, onChange, onMatrix, allowEmpty = false,
+  sansIndigo = false,
 }: {
   gradeLevel?: string; classId?: string | null; subjectId?: string; groupId?: string | null
   selected: string[]; onChange: (ids: string[]) => void
@@ -34,6 +36,8 @@ export default function CompetencyMatrixStep({
   onMatrix?: (m: Matrix) => void
   // assistant de sujets : une compétence sans carte en banque reste cochable, l'IA l'écrira
   allowEmpty?: boolean
+  // assistant de sujets : la banque affichée ne compte pas Indigo, qu'il n'utilise pas (décision 20)
+  sansIndigo?: boolean
 }) {
   const [matrix, setMatrix] = useState<Matrix>({ classes: [], domains: [] })
   const [search, setSearch] = useState('')
@@ -43,13 +47,13 @@ export default function CompetencyMatrixStep({
     let active = true
     setMatrix({ classes: [], domains: [] }); setError('')
     if (!gradeLevel) return
-    api.get<Matrix>(`/api/assessments/competency-matrix?grade_level=${gradeLevel}&subject_id=${subjectId}${classId ? `&class_id=${classId}` : ''}${groupId ? `&group_id=${groupId}` : ''}`)
+    api.get<Matrix>(`/api/assessments/competency-matrix?grade_level=${gradeLevel}&subject_id=${subjectId}${classId ? `&class_id=${classId}` : ''}${groupId ? `&group_id=${groupId}` : ''}${sansIndigo ? '&sans_indigo=true' : ''}`)
       .then((m) => { if (active) { setMatrix(m); onMatrix?.(m) } })
       .catch(e => { if (active) setError(e.message) })
     return () => { active = false }
     // onMatrix est un rappel du parent : ne relance pas la requête
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gradeLevel, classId, subjectId, groupId])
+  }, [gradeLevel, classId, subjectId, groupId, sansIndigo])
 
   const sel = new Set(selected)
   function toggle(ids: string[], checked: boolean) {
@@ -84,7 +88,7 @@ export default function CompetencyMatrixStep({
           leftSection={<Search size={13} />} value={search}
           onChange={(e) => setSearch(e.currentTarget.value)} />
         <Text size="xs" c="dimmed">
-          {total} compétence(s) en {gradeLevel ?? '…'}
+          {count(total, 'compétence(s)')} en {gradeLevel ?? '…'}
         </Text>
       </Group>
       <ScrollArea style={{ flex: 1 }} type="auto">
@@ -134,7 +138,7 @@ export default function CompetencyMatrixStep({
                                     label={<Text size="xs" fw={700} tt="uppercase" c="dimmed">
                                       {ch.code} {ch.name}</Text>} />
                                   {ch.problem_count > 0 && (
-                                    <Tooltip label="Problèmes et énigmes de ce chapitre, proposés dès qu'une de ses compétences est cochée">
+                                    <Tooltip label="Problèmes et énigmes de ce chapitre, proposés dès qu’une de ses compétences est cochée">
                                       <Badge size="xs" variant="light" color="orange">
                                         {ch.problem_count} problème{ch.problem_count > 1 ? 's' : ''}
                                       </Badge>
@@ -158,7 +162,7 @@ export default function CompetencyMatrixStep({
                                   </Table.Td>
                                   <Table.Td style={{ textAlign: 'center' }}>
                                     {empty ? (
-                                      <Tooltip label={allowEmpty ? "Aucune carte en banque : l'IA l'écrira" : 'Aucun exercice publié pour cette compétence'}>
+                                      <Tooltip label={allowEmpty ? "Aucune carte en banque : l’IA l’écrira" : 'Aucun exercice publié pour cette compétence'}>
                                         <Text size="xs" c="dimmed">—</Text>
                                       </Tooltip>
                                     ) : (

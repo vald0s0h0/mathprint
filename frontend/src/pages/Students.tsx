@@ -20,6 +20,7 @@ import MathText, { MathAnswer } from '../components/MathText'
 import {
   ClassFamilyReportsModal, ClassReadinessModal, StudentFamilyReport, StudentReadinessPanel,
 } from '../components/StudentFollowup'
+import { count } from '../utils/plural'
 
 type Cls = ClassRow
 type StudentRow = {
@@ -72,7 +73,7 @@ function CompetencyRow({ c }: { c: Detail['competencies'][0] }) {
       <Text size="xs" c="dimmed" w={34} ta="right" style={{ flexShrink: 0 }}>
         {(c.mastery * 100).toFixed(0)} %
       </Text>
-      <Tooltip label="Priorité de travail — c'est ce score qui choisit les exercices d'un sujet individuel">
+      <Tooltip label="Priorité de travail — c’est ce score qui choisit les exercices d’un sujet individuel">
         <Badge size="xs" variant="light" w={64} style={{ flexShrink: 0 }}
           color={c.priority > 0.5 ? 'orange' : 'gray'}>
           P {(c.priority * 100).toFixed(0)} %
@@ -212,7 +213,7 @@ export default function Students() {
                 <Group><Title order={4}>{selClass.name}</Title><Button size="compact-xs" variant="subtle" onClick={() => { setEditingClass(selClass); setWizardOpen(true) }}>Modifier la classe</Button></Group>
                 <Group gap="xs">
                   <Button size="xs" variant="subtle" onClick={() => setReadinessOpen(true)}>
-                    Prêt pour l'examen
+                    Prêt pour l’examen
                   </Button>
                   <Button size="xs" variant="subtle" onClick={() => setFamilyOpen(true)}>
                     Bilans famille
@@ -322,7 +323,7 @@ export default function Students() {
                 <div>
                   <Title order={4}>{detail.name}</Title>
                   <Text size="xs" c="dimmed">
-                    {detail.class_name} · {detail.evidence_count} preuve(s) de compétence
+                    {detail.class_name} · {count(detail.evidence_count, 'preuve(s)')} de compétence
                   </Text>
                 </div>
                 <Group gap="xs">
@@ -357,7 +358,7 @@ export default function Students() {
                   <ScrollArea.Autosize mah="calc(100vh - 340px)">
                     <Stack gap="xs">
                       {detail.competencies.length === 0 &&
-                        <Text c="dimmed" size="sm">Aucune preuve finalisée pour l'instant.</Text>}
+                        <Text c="dimmed" size="sm">Aucune preuve finalisée pour l’instant.</Text>}
                       {Object.entries(
                         detail.competencies.reduce<Record<string, Detail['competencies']>>((acc, c) => {
                           (acc[c.domain || 'Autres'] ??= []).push(c)
@@ -417,7 +418,7 @@ export default function Students() {
                       individuels — si une ligne manque ici, elle lui manque. */}
                   {history.length === 0 ? (
                     <Text c="dimmed" size="sm">
-                      Aucun exercice corrigé pour l'instant. L'historique se remplit
+                      Aucun exercice corrigé pour l’instant. L’historique se remplit
                       à la validation de chaque correction.
                     </Text>
                   ) : (

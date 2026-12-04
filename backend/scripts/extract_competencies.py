@@ -17,7 +17,6 @@ manuellement le bloc 5e depuis une sauvegarde de competencies_fr.json.
 """
 import json
 import re
-import sys
 import unicodedata
 from pathlib import Path
 

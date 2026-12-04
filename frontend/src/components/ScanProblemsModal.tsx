@@ -140,7 +140,7 @@ export default function ScanProblemsModal() {
           <Text size="sm" c="dimmed">
             Le code de page ou les repères de coin sont illisibles sur cette page. Elle
             garde sa place dans le lot pour ne jamais décaler les copies
-            suivantes à l'impression des corrections.
+            suivantes à l’impression des corrections.
           </Text>
           {problems.length > 1 && (
             <Group gap={4} wrap="nowrap">
@@ -163,7 +163,7 @@ export default function ScanProblemsModal() {
               borderRadius: 4, objectFit: 'contain' }} />
           <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed">
-              Lot d'origine : {current.assessment_title} — {current.class_name}
+              Lot d’origine : {current.assessment_title} — {current.class_name}
             </Text>
             {current.warnings.length > 0 && (
               <Group gap={4}>
@@ -180,7 +180,7 @@ export default function ScanProblemsModal() {
               data={assessmentsForClass.map((a) => ({ value: a.id, label: a.title }))}
               value={assessmentId} onChange={(v) => { setAssessmentId(v); setStudentId(null) }} />
             <Select label="Élève" size="sm" searchable disabled={!assessmentId}
-              placeholder="Reconnaître l'élève sur l'aperçu"
+              placeholder="Reconnaître l’élève sur l’aperçu"
               data={students.map((s) => ({ value: s.id, label: s.name }))}
               value={studentId} onChange={setStudentId} />
             <NumberInput label="N° de page (sujet à plusieurs pages)" size="sm"

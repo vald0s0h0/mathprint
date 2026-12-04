@@ -9,6 +9,7 @@ import { notifications } from '@mantine/notifications'
 import { FilePlus2, FileText, LogOut, Trash2, Undo2, UserPlus } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { api, openFile } from '../api'
+import { plural } from '../utils/plural'
 
 type RosterRow = {
   id: string; name: string; order_index: number; active: boolean
@@ -69,14 +70,14 @@ export default function StudentRosterModal({ classId, className, opened, onClose
           </Text>
           <Group align="flex-end" wrap="nowrap">
             <Textarea style={{ flex: 1 }} autosize minRows={2} maxRows={6} value={names}
-              placeholder="Nom de l'élève" onChange={(e) => setNames(e.currentTarget.value)} />
+              placeholder="Nom de l’élève" onChange={(e) => setNames(e.currentTarget.value)} />
             <TextInput type="date" label="Arrivé(e) le" w={160} value={arrival} max={today()}
               onChange={(e) => setArrival(e.currentTarget.value)} />
             <Button leftSection={<UserPlus size={15} />} disabled={!count || !arrival} loading={busy}
               onClick={() => act(async () => {
                 await api.post(`/api/classes/${classId}/students/batch`, { text: names, arrived_at: arrival })
                 setNames('')
-              }, `${count} élève(s) ajouté(s) — arrivée le ${frDate(arrival)}`)}>
+              }, `${count} ${plural(count, 'élève(s) ajouté(s)')} — arrivée le ${frDate(arrival)}`)}>
               Ajouter
             </Button>
           </Group>
@@ -160,8 +161,8 @@ export default function StudentRosterModal({ classId, className, opened, onClose
                       <Table.Td colSpan={3}>
                         <Stack gap={4} py={4}>
                           <Text size="xs" c="dimmed">
-                            Sa feuille reprend celle d'un camarade tiré au sort (mêmes exercices), à son
-                            nom et avec ses propres codes. Elle s'ajoute en fin de lot : les feuilles
+                            Sa feuille reprend celle d’un camarade tiré au sort (mêmes exercices), à son
+                            nom et avec ses propres codes. Elle s’ajoute en fin de lot : les feuilles
                             déjà imprimées ne changent pas. Imprimez-la seule.
                           </Text>
                           {(added[r.id] ?? []).map((x) => (

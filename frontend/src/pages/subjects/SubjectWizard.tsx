@@ -35,6 +35,7 @@ import { DEFAULT_GUIDE_REACH, guideRatio } from './guideCurve'
 import ExercisePicker, {
   formatDuration, packCard, selectionSummary, sideLabel, type Metrics, type PoolItem,
 } from './ExercisePicker'
+import { count } from '../../utils/plural'
 
 export type WizardClass = {
   id: string; name: string; grade_level: string; student_count?: number; school_name?: string
@@ -322,7 +323,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
     notifications.show({
       color: kept ? 'orange' : 'blue',
       message: kept
-        ? `Variante déclinée — ${kept} carte(s) sans équivalent en banque, conservée(s) telle(s) quelle(s).`
+        ? `Variante déclinée — ${count(kept, 'carte(s) sans équivalent en banque, conservée(s) telle(s) quelle(s)')}.`
         : 'Variante déclinée : chaque exercice a été remplacé par un équivalent.',
     })
   }
@@ -345,7 +346,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
           setVariants((vs) => vs.map((v) => ({ ...v, selection: v.selection.filter((id) => known.has(id)) })))
           notifications.show({
             color: 'orange',
-            message: `${dropped} exercice(s) retiré(s) : leur compétence n'est plus cochée.`,
+            message: `${count(dropped, 'exercice(s) retiré(s)')} : leur compétence n’est plus cochée.`,
           })
         }
       })
@@ -474,7 +475,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
         <StepIntro title="Pour quelle classe ?" />
         {classes.length === 0 ? (
           <Alert color="orange" icon={<AlertTriangle size={16} />}>
-            Aucune classe pour ce cycle — créez-en une dans l'onglet Élèves.
+            Aucune classe pour ce cycle — créez-en une dans l’onglet Élèves.
           </Alert>
         ) : (
           <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm">
@@ -522,7 +523,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
           <ChoiceCard selected={mode === 'auto'} disabled={!classId || !elig?.eligible}
             icon={Wand2} title="Création automatique" color="violet"
             onClick={() => setMode('auto')}
-            desc="Une copie personnalisée pour chaque élève : la plateforme choisit les exercices d'après ses lacunes, la courbe de l'oubli et son niveau.">
+            desc="Une copie personnalisée pour chaque élève : la plateforme choisit les exercices d’après ses lacunes, la courbe de l’oubli et son niveau.">
             <Stack gap={4} mt={4}>
               <Group gap={6}><TrendingUp size={13} opacity={0.7} />
                 <Text size="xs">Difficulté et guides dosés selon le niveau 1 à 10</Text></Group>
@@ -538,13 +539,13 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
                   {elig.eligible && <AlertTriangle size={13} color="var(--mantine-color-orange-filled)" style={{ flexShrink: 0, marginTop: 2 }} />}
                   <Text size="xs" c="dimmed">
                     {elig.eligible
-                      ? `${elig.corrected} évaluation${elig.corrected > 1 ? 's' : ''} corrigée${elig.corrected > 1 ? 's' : ''} sur les ${elig.recommended} conseillées : c'est possible, mais le niveau de chaque élève sera moins précis.`
+                      ? `${elig.corrected} évaluation${elig.corrected > 1 ? 's' : ''} corrigée${elig.corrected > 1 ? 's' : ''} sur les ${elig.recommended} conseillées : c’est possible, mais le niveau de chaque élève sera moins précis.`
                       : `Il faut au moins une évaluation corrigée. ${elig.recommended} sont conseillées pour connaître précisément le niveau de chaque élève.`}
                   </Text>
                 </Group>
               </Stack>
             )}
-            {!classId && <Text size="xs" c="dimmed" mt="xs">Choisissez d'abord une classe.</Text>}
+            {!classId && <Text size="xs" c="dimmed" mt="xs">Choisissez d’abord une classe.</Text>}
           </ChoiceCard>
           <ChoiceCard selected={mode === 'manual'} icon={PencilRuler} title="Création manuelle"
             onClick={() => setMode('manual')}
@@ -599,7 +600,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
               <div>
                 <Text fw={600} size="sm">Inclure les guides pour les élèves en difficulté</Text>
                 <Text size="xs" c="dimmed">
-                  Encadrés d'aide (fond jaune) imprimés progressivement selon le niveau de chaque
+                  Encadrés d’aide (fond jaune) imprimés progressivement selon le niveau de chaque
                   élève : plus il est en difficulté, plus ses exercices sont guidés.
                 </Text>
               </div>
@@ -611,10 +612,10 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
             <Checkbox color="yellow" mt="xs" checked={guidesForAll}
               onChange={(e) => setGuidesForAll(e.currentTarget.checked)}
               label="Donner les guides à tous les élèves"
-              description="Tous les encadrés d'aide sont imprimés sur toutes les copies, quel que soit le niveau." />
+              description="Tous les encadrés d’aide sont imprimés sur toutes les copies, quel que soit le niveau." />
             <Collapse in={!guidesForAll}>
               <Group gap="md" align="center" wrap="nowrap" mt="md">
-                <Text size="sm" w={150} style={{ flexShrink: 0 }}>Jusqu'à quel niveau aider</Text>
+                <Text size="sm" w={150} style={{ flexShrink: 0 }}>Jusqu’à quel niveau aider</Text>
                 <Slider style={{ flex: 1 }} color="yellow" value={guideReach}
                   onChange={setGuideReach} step={5} min={0} max={100}
                   label={(v) => `${v} %`}
@@ -624,7 +625,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
               <Box mt="lg">
                 <GuideGradient reach={guideReach} levels={elig?.levels ?? []} />
                 <Text size="xs" c="dimmed" ta="center" mt={4}>
-                  Part d'exercices guidés par niveau (1 → 10), et nombre d'élèves de la classe à ce niveau
+                  Part d’exercices guidés par niveau (1 → 10), et nombre d’élèves de la classe à ce niveau
                 </Text>
               </Box>
             </Collapse>
@@ -640,13 +641,13 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
         <StepIntro title="Les compétences">
           {mode === 'auto'
             ? "Le périmètre du sujet : chaque élève aura au moins un exercice par compétence cochée, puis davantage sur ses lacunes."
-            : "Les exercices proposés à l'étape suivante viendront de ces compétences ; les problèmes, de leurs chapitres."}
+            : "Les exercices proposés à l’étape suivante viendront de ces compétences ; les problèmes, de leurs chapitres."}
         </StepIntro>
         <Group gap="xs" wrap="nowrap">
           <Badge size="lg" variant={competencyIds.length ? 'filled' : 'light'}>
             {competencyIds.length} cochée{competencyIds.length > 1 ? 's' : ''}
           </Badge>
-          <Tooltip label="Cocher les compétences à revoir d'après la courbe de l'oubli des élèves de la classe">
+          <Tooltip label="Cocher les compétences à revoir d’après la courbe de l’oubli des élèves de la classe">
             <Button size="xs" variant="light" leftSection={<Sparkles size={14} />}
               loading={suggesting} onClick={suggest}>Suggérer</Button>
           </Tooltip>
@@ -696,7 +697,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
   const stepVariantes = (
     <Stack gap="lg" maw={980} mx="auto" w="100%" py="lg">
       <StepIntro title="Un ou plusieurs sujets ?">
-        Les variantes sont des sujets équivalents composés séparément à l'étape suivante.
+        Les variantes sont des sujets équivalents composés séparément à l’étape suivante.
       </StepIntro>
       <Group align="stretch" gap="sm">
         <ChoiceCard selected={variantKind === 'none'} icon={Layers} title="Un seul sujet"
@@ -707,13 +708,13 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
           desc="Plusieurs sujets équivalents, répartis au hasard entre les élèves, en nombre égal." />
         <ChoiceCard selected={variantKind === 'level'} icon={TrendingUp} title="Variantes par niveau"
           onClick={() => applyVariantKind('level')}
-          desc="Trois sujets — facile, moyen, difficile — attribués d'après le niveau de chaque élève." />
+          desc="Trois sujets — facile, moyen, difficile — attribués d’après le niveau de chaque élève." />
       </Group>
       {variantKind === 'none' && (
         <Card withBorder padding="md">
           <Stack gap={6}>
             <Group gap={8} wrap="nowrap"><Shuffle size={15} opacity={0.7} />
-              <Text size="sm">QCM, lignes de tableau et points à relier changent d'ordre sur chaque copie.</Text></Group>
+              <Text size="sm">QCM, lignes de tableau et points à relier changent d’ordre sur chaque copie.</Text></Group>
             <Group gap={8} wrap="nowrap"><ListOrdered size={15} opacity={0.7} />
               <Text size="sm">Les cartes changent aussi de place : facile, puis moyen, puis difficile, à une carte près.</Text></Group>
             <Group gap={8} wrap="nowrap"><Puzzle size={15} opacity={0.7} />
@@ -728,8 +729,8 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
               <Text size="sm" fw={600}>Nombre de variantes</Text>
               <Text size="xs" c="dimmed">
                 Environ {cls?.student_count ? Math.ceil(cls.student_count / variants.length) : '…'} élèves
-                par variante. À l'étape suivante, « Décliner » compose une variante
-                à partir d'une autre avec des exercices équivalents.
+                par variante. À l’étape suivante, « Décliner » compose une variante
+                à partir d’une autre avec des exercices équivalents.
               </Text>
             </div>
             <SegmentedControl value={String(variants.length)}
@@ -823,7 +824,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
     <Stack gap="md" maw={640} mx="auto" w="100%" py="lg">
       <StepIntro title="Vérifier et lancer">
         La génération tourne en file de fond : la fenêtre se ferme aussitôt, le sujet
-        apparaît dans la liste dès qu'il est prêt.
+        apparaît dans la liste dès qu’il est prêt.
       </StepIntro>
       <Card withBorder padding="md">
         <Row k="Classe" v={cls ? `${cls.name} (${cls.grade_level})` : '—'} />
@@ -862,7 +863,7 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
       )}
       {mode === 'auto' && problems && problemsAvailable === 0 && (
         <Alert color="orange" p="xs" icon={<AlertTriangle size={15} />}>
-          Aucun problème publié dans les chapitres cochés : les copies n'en contiendront pas.
+          Aucun problème publié dans les chapitres cochés : les copies n’en contiendront pas.
         </Alert>
       )}
       {mode === 'auto' && problems && problemsAvailable > 0 && strongStudents === 0 && (
@@ -873,13 +874,13 @@ export default function SubjectWizard({ opened, classes, onClose, onCreated }: {
       {mode === 'manual' && emptyVariants.length > 0 && (
         <Alert color="orange" p="xs" icon={<AlertTriangle size={15} />}>
           {emptyVariants.map((v) => v.label).join(', ')} : aucune carte choisie. Ces
-          variantes ne seront pas générées — revenez à l'étape précédente pour les composer.
+          variantes ne seront pas générées — revenez à l’étape précédente pour les composer.
         </Alert>
       )}
       {mode === 'manual' && overfull.length > 0 && (
         <Alert color="orange" p="xs" icon={<AlertTriangle size={15} />}>
           Trop de cartes pour {pages === 1 ? 'la page' : `les ${pages} pages`} : {overfull.join(', ')}.
-          Revenez à l'étape précédente pour en retirer.
+          Revenez à l’étape précédente pour en retirer.
         </Alert>
       )}
       {mode === 'manual' && overfull.length === 0 && emptyPages.length > 0 && (

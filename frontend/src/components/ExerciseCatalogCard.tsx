@@ -186,7 +186,7 @@ export default function ExerciseCatalogCard({ exercise: head, admin, onPreferenc
   const copyId = async () => {
     try {
       await navigator.clipboard.writeText(displayId)
-      notifications.show({ color: 'teal', message: 'ID copié' })
+      notifications.show({ color: 'green', message: 'ID copié' })
     } catch {
       notifications.show({ color: 'red', message: 'Impossible de copier l’ID.' })
     }
@@ -202,7 +202,7 @@ export default function ExerciseCatalogCard({ exercise: head, admin, onPreferenc
           {admin && raw.review_sample && !head.review_verdict && <Tooltip label={`À relire : ${raw.review_sample}`}>
             <Badge size="xs" variant="filled" color="orange">À relire</Badge>
           </Tooltip>}
-          {twinInfo && <Tooltip label="Anti-triche : deux voisins reçoivent la même carte avec d'autres valeurs et une autre place des réponses">
+          {twinInfo && <Tooltip label="Anti-triche : deux voisins reçoivent la même carte avec d’autres valeurs et une autre place des réponses">
             <Badge size="xs" variant="light" color="grape">
               {twinInfo.jeux} jeux{twinInfo.dispositions > 1 ? ` · ${twinInfo.dispositions} dispositions` : ''}
             </Badge>

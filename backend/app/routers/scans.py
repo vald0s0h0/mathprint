@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -23,7 +24,7 @@ from ..models import (
 )
 from ..services import grading
 from ..services import providers
-from ..services import appreciation_job, handwritten, refine, microcorrection
+from ..services import appreciation_job, batch_archive, correction_job, handwritten, refine, microcorrection
 from ..services import sandbox as sandbox_service
 from ..services import late_copies, ocr_cascade, ocr_truth, review_log, scan_intake, scan_originals, scoring
 from ..services import skeleton as skeleton_service
@@ -404,7 +405,10 @@ def sandbox_job(job_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/batches")
-def list_batches(assessment_id: str | None = None, db: Session = Depends(get_db)):
+def list_batches(assessment_id: str | None = None, include_archived: bool = False,
+                 db: Session = Depends(get_db)):
+    """Lots archivés (services.batch_archive) exclus, sauf demande explicite ou sujet
+    précis (« Ouvrir la correction » d'un sujet dont le lot est rangé)."""
     q = (db.query(ScanBatch)
          .join(Assessment, ScanBatch.assessment_id == Assessment.id)
          .join(SchoolClass, Assessment.class_id == SchoolClass.id)
@@ -412,6 +416,8 @@ def list_batches(assessment_id: str | None = None, db: Session = Depends(get_db)
          .order_by(ScanBatch.created_at.desc()))
     if assessment_id:
         q = q.filter(ScanBatch.assessment_id == assessment_id)
+    elif not include_archived:
+        q = q.filter(ScanBatch.archived_at.is_(None))
     rows = [_batch_view(db, b) for b in q.all()]
     if not assessment_id:
         rows += _awaiting_scan_rows(db)
@@ -533,24 +539,60 @@ def _business_steps(status: str, progress: dict | None, pending: int,
     return steps
 
 
+# Vue des lots terminés (overlay prêt, rien en cours) : Corrections sonde la liste
+# toutes les 4 s et le Dashboard toutes les 10 s ; un lot terminé n'a plus de raison de
+# relancer ses ~10 requêtes (dont les noms d'élèves, une par feuille). La signature
+# couvre tout ce qui le fait changer (affinage, overlay, vagues tardives, sujet) ; le
+# délai rattrape le reste (départ d'élève, renommage de classe).
+_VIEW_CACHE: dict[str, tuple[tuple, float, dict]] = {}
+_VIEW_CACHE_TTL_S = 300
+
+
+def _view_signature(b: ScanBatch, assessment: Assessment | None) -> tuple:
+    def dump(value):
+        return json.dumps(value, sort_keys=True, default=str)
+
+    return (b.status, b.error, b.page_count, b.overlay_printed, b.overlay_distributed,
+            b.overlay_wave, b.refine_rev, b.overlay_rev, dump(b.waves_json), dump(b.progress_json),
+            assessment.status if assessment else None, assessment.title if assessment else None,
+            assessment.type if assessment else None, assessment.duplex if assessment else None,
+            dump(assessment.class_appreciation_json) if assessment else None)
+
+
 def _batch_view(db: Session, b: ScanBatch) -> dict:
+    """Vue d'un lot pour Corrections et le Dashboard. Lecture seule : la finalisation
+    automatique d'un lot corrigé sans revue se fait dans la boucle de fond
+    (pipeline.finalize_reviewed_batches)."""
+    view = _cached_batch_view(db, b)
+    # correction par l'IA sur cette instance : en cours, en file ou en pause (spinner)
+    view["llm_job"] = correction_job.state_of(b.assessment_id) if view.get("pending_llm_queued") else None
+    view["archived"] = b.archived_at is not None
+    view["archived_at"] = str(b.archived_at) if b.archived_at else None
+    return view
+
+
+def _cached_batch_view(db: Session, b: ScanBatch) -> dict:
+    if b.status != "overlay_ready" or b.error or refine.overlay_stale(b) or _is_running(b.id):
+        _VIEW_CACHE.pop(b.id, None)
+        return _compute_batch_view(db, b)
+    assessment = db.get(Assessment, b.assessment_id)
+    if appreciation_job.progress(db, assessment):
+        return _compute_batch_view(db, b)
+    signature = _view_signature(b, assessment)
+    cached = _VIEW_CACHE.get(b.id)
+    if cached and cached[0] == signature and time.monotonic() - cached[1] < _VIEW_CACHE_TTL_S:
+        view = dict(cached[2])
+        # bilan rédigé à la demande : lu sur le disque, hors de la signature
+        view["compte_rendu"] = bool(assessment and handwritten.files_of(assessment.id)["bilan"])
+        view["ocr_threshold"] = ocr_confidence_threshold(db)
+        return view
+    view = _compute_batch_view(db, b)
+    _VIEW_CACHE[b.id] = (signature, time.monotonic(), view)
+    return view
+
+
+def _compute_batch_view(db: Session, b: ScanBatch) -> dict:
     pending = _pending_reviews_query(db, b.assessment_id).count()
-    if b.status in ("graded", "review_pending") and not pending and not b.error:
-        # Auto-réparation : un lot déjà corrigé, sans revue à trancher, ne
-        # doit jamais rester affiché en attente d'un clic professeur (halte
-        # « Valider la correction » supprimée, 02/09) — filet de sécurité
-        # pour un lot antérieur à ce changement, au premier affichage.
-        try:
-            finalize_batch(db, b)
-        except FinalizeInProgress:
-            db.rollback()   # une autre requête finalise déjà : simple affichage
-            b = db.get(ScanBatch, b.id)
-        except Exception as e:
-            db.rollback()
-            b = db.get(ScanBatch, b.id)
-            b.error = str(e)
-            db.commit()
-        pending = _pending_reviews_query(db, b.assessment_id).count()
     pending_llm = (_pending_reviews_query(db, b.assessment_id)
                    .filter(GradingDecision.reason_code == "llm_unavailable").count())
     # réponses « correction en attente » de la commande vague (mode commande)
@@ -951,11 +993,11 @@ def _review_unit(db: Session, resp: StudentResponse, item: CopyItem, copy: Copy,
     }
 
 
-@router.get("/batches/{batch_id}/reviews")
 def list_reviews(batch_id: str, category: str | None = None, db: Session = Depends(get_db),
                  wave: int | None = None):
     """Réponses SIGNALÉES (revue automatique ouverte) — le sous-ensemble que le
-    moteur n'a pas su trancher. Voir `list_items` pour toutes les réponses."""
+    moteur n'a pas su trancher. Plus de route propre : servi par `list_items`
+    (`scope=flagged`)."""
     b = db.get(ScanBatch, batch_id)
     if not b:
         raise HTTPException(404)
@@ -995,7 +1037,7 @@ def list_items(batch_id: str, scope: str = "flagged", db: Session = Depends(get_
     """File de correction du professeur.
 
     - `scope=flagged` (défaut) : uniquement les réponses signalées par le moteur
-      (identique à `/reviews`) ;
+      (cf. `list_reviews`) ;
     - `scope=all` : TOUTES les réponses scannées du sujet, pour relire et ajuster
       n'importe quelle note même si le moteur était sûr de lui (le professeur
       reste maître de la correction, cf. demande « corriger manuellement »).
@@ -1324,28 +1366,6 @@ def _zone_crop_path(assessment_id: str, zone_id: str, cell: int | None = None):
     return derived / f"{zone_id}.png"
 
 
-@router.get("/reviews/{review_id}/scan")
-def review_scan(review_id: str, db: Session = Depends(get_db)):
-    """Crop scanné (recalé, dropout appliqué) de la zone de réponse de l'élève —
-    pour voir précisément ce que le moteur n'a pas su identifier. 404 si absent
-    (lot sans scan, ou zone sans encre)."""
-    r = db.get(ManualReview, review_id)
-    if not r:
-        raise HTTPException(404)
-    decision = db.get(GradingDecision, r.decision_id)
-    resp = db.get(StudentResponse, decision.response_id) if decision else None
-    if not resp or not resp.zone_id:
-        raise HTTPException(404, "Aucune zone scannée")
-    item = db.get(CopyItem, resp.copy_item_id)
-    copy = db.get(Copy, item.copy_id) if item else None
-    if not copy:
-        raise HTTPException(404)
-    path = _zone_crop_path(copy.assessment_id, resp.zone_id)
-    if not path.exists():
-        raise HTTPException(404, "Crop indisponible")
-    return FileResponse(path, media_type="image/png")
-
-
 @router.get("/responses/{response_id}/scan")
 def response_scan(response_id: str, cell: int | None = None,
                   expected_overlay: bool = False,
@@ -1535,17 +1555,6 @@ def _apply_resolution(db: Session, resp: StudentResponse, body: ResolveIn) -> di
     return {"ok": True}
 
 
-@router.post("/reviews/{review_id}/resolve")
-def resolve_review(review_id: str, body: ResolveIn, db: Session = Depends(get_db),
-                   user: User = Depends(current_user)):
-    r = db.get(ManualReview, review_id)
-    if not r or r.resolved_at:
-        raise HTTPException(404, "Revue introuvable ou déjà résolue")
-    old = db.get(GradingDecision, r.decision_id)
-    resp = db.get(StudentResponse, old.response_id)
-    return _apply_resolution(db, resp, body)
-
-
 @router.post("/responses/{response_id}/resolve")
 def resolve_response(response_id: str, body: ResolveIn, db: Session = Depends(get_db),
                      user: User = Depends(current_user)):
@@ -1648,29 +1657,6 @@ def finalize(batch_id: str, db: Session = Depends(get_db)):
     return result
 
 
-@router.post("/batches/{batch_id}/overlays")
-def overlays(batch_id: str, db: Session = Depends(get_db)):
-    b = db.get(ScanBatch, batch_id)
-    if not b:
-        raise HTTPException(404)
-    if b.status != "finalized" and "finalized" not in (b.progress_json or {}):
-        raise HTTPException(409, "Finaliser le lot avant de générer les overlays")
-    try:
-        path = build_overlays(db, b)
-        b.error = None
-        db.commit()
-    except Exception as e:  # noqa: BLE001
-        # même précaution qu'à la finalisation : un échec d'écriture avorte la
-        # transaction (Postgres), rollback obligatoire avant de tracer l'erreur,
-        # et on renvoie un message lisible plutôt qu'un 500 opaque.
-        db.rollback()
-        b = db.get(ScanBatch, batch_id)
-        b.error = f"Copies corrigées non générées : {e}"
-        db.commit()
-        raise HTTPException(500, b.error)
-    return {"path": path, "download": f"/api/assessments/{b.assessment_id}/files/correction_overlay.pdf"}
-
-
 class BatchFlagsIn(BaseModel):
     overlay_distributed: bool | None = None
     wave: int = 0
@@ -1688,6 +1674,30 @@ def update_batch_flags(batch_id: str, body: BatchFlagsIn, db: Session = Depends(
             late_copies.set_wave_state(b, body.wave, distributed=body.overlay_distributed)
         else:
             b.overlay_distributed = body.overlay_distributed
+    db.commit()
+    return _batch_view(db, b)
+
+
+@router.post("/batches/{batch_id}/archive")
+def archive_batch(batch_id: str, db: Session = Depends(get_db)):
+    """Range le lot (menu ⋮) : il quitte Corrections et le tableau de bord, rien n'est
+    effacé. Les lots terminés intouchés 14 jours y vont seuls (services.batch_archive)."""
+    b = db.get(ScanBatch, batch_id)
+    if not b:
+        raise HTTPException(404)
+    if _is_running(b.id):
+        raise HTTPException(409, "Correction en cours : attendez la fin pour archiver ce lot")
+    batch_archive.archive(b)
+    db.commit()
+    return _batch_view(db, b)
+
+
+@router.post("/batches/{batch_id}/unarchive")
+def unarchive_batch(batch_id: str, db: Session = Depends(get_db)):
+    b = db.get(ScanBatch, batch_id)
+    if not b:
+        raise HTTPException(404)
+    batch_archive.unarchive(b)
     db.commit()
     return _batch_view(db, b)
 

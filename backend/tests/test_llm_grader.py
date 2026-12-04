@@ -302,9 +302,8 @@ def test_deepseek_empty_json_retries_as_text_without_thinking(db, monkeypatch):
 def test_a_deepseek_answer_cut_by_max_tokens_is_named_truncated(db, monkeypatch):
     """DeepSeek V4 raisonne par défaut : le budget de sortie part en réflexion et
     le JSON n'arrive jamais. C'est une TRONCATURE, et elle doit se nommer comme
-    chez Claude et Gemini — c'est ce mot que `is_truncated` cherche pour relancer
-    l'appel avec un budget plus large (§ indigo_llm._output_budgets). Sans lui,
-    l'échelle de budgets ne se déclenchait jamais côté DeepSeek."""
+    chez Claude : c'est ce mot qui déclenche la relance avec un budget plus large.
+    Sans lui, l'échelle de budgets ne se déclenchait jamais côté DeepSeek."""
     db.add(ProviderConfig(provider="deepseek-flash", model="deepseek-v4-flash",
                           encrypted_secret="test", active=True))
     db.commit()
@@ -326,7 +325,7 @@ def test_a_deepseek_answer_cut_by_max_tokens_is_named_truncated(db, monkeypatch)
     with pytest.raises(ValueError) as err:
         providers.deepseek_json(db, "answer_grading", "system", {},
                                 max_tokens=cfg.deepseek_max_output_tokens)
-    assert providers.is_truncated(err.value)
+    assert "TRONQUÉE" in str(err.value)
     # et la relance interne demande RÉELLEMENT plus que le budget par défaut :
     # elle était plafonnée à ce budget-là, donc rejouait le même échec
     assert sent == [cfg.deepseek_max_output_tokens, cfg.deepseek_max_output_tokens * 2]
@@ -516,22 +515,6 @@ def test_multi_cell_review_is_triggered_only_by_the_low_confidence_cell(db):
 
 
 # ------------------------------------------------- ce que le prompt promet
-
-def test_the_shared_contract_forbids_several_answers_in_one_box():
-    """Règle de CORRECTION avant d'être une règle de rédaction : le moteur
-    compare une case à UNE valeur attendue. Le validateur ne peut pas
-    l'imposer (« 2, 3 et 5 » est un texte valide), seul le prompt le peut —
-    et il est lu par le générateur COMME par le relecteur."""
-    contract = exercise_gen.format_contract("INTRO")
-    assert "UNE CASE = UNE SEULE RÉPONSE (règle absolue)" in contract
-    assert "sépare les valeurs par des virgules" in contract
-    assert "un par case. Il y en a $8$." in contract
-    # le tableau à ordre libre est décrit là où le validateur l'attend
-    assert '"unordered":true' in contract
-    assert "la correction apparie" in contract
-    # ...et l'écueil est nommé : une liste attendue doit être UNIQUE
-    assert "cite trois multiples de $7$" in contract
-
 
 def test_the_validator_keeps_the_unordered_flag():
     comp = Competency(code="A1.1", short_id="A1.1", label="Divisibilité",

@@ -13,7 +13,7 @@ Exercices) entre en banque. C'est plus robuste qu'un passage « juste après la
 génération » : une retouche faite APRÈS la génération est elle aussi couverte,
 et l'opération reste unique (la banque ne contient que du texte déjà traité).
 Les exercices publiés avant cette règle ont été migrés une fois
-(`scripts/apply_typography.py`). La fonction est IDEMPOTENTE : republier un
+(script ponctuel `apply_typography.py`, exécuté puis retiré le 2026-12-04). La fonction est IDEMPOTENTE : republier un
 exercice ne double rien.
 
 Le texte est découpé en TROIS natures, chacune avec ses règles :
@@ -175,7 +175,7 @@ def _line(s: str) -> str:
     # nombre (chiffre, formule, case) + unité ; « AB = 5 cm »
     s = _UNIT_RE.sub(NBSP, s)
     s = _DEGREE_RE.sub(NBSP, s)
-    s = re.sub(rf"(?<=\S) +(?=[=<>≤≥≠] )", NBSP, s)
+    s = re.sub(r"(?<=\S) +(?=[=<>≤≥≠] )", NBSP, s)
     return s
 
 

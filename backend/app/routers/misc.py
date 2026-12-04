@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -13,8 +13,7 @@ from ..deps import current_user, require_role
 from ..version import __version__
 from ..models import (
     ApiUsageEvent, Assessment, Competency, CompetencyFramework, MailIntakeConfig,
-    ManualReview, ProviderConfig, ScanBatch, SchoolClass, Student,
-    StudentCompetencyState, SystemSetting, User,
+    ManualReview, ProviderConfig, ScanBatch, SchoolClass, StudentCompetencyState, SystemSetting, User,
 )
 from ..services import mail_intake
 from ..services.forgetting import recall_probability
@@ -30,17 +29,6 @@ def frameworks(db: Session = Depends(get_db)):
              "version": f.version, "status": f.status, "program_id": f.program_id,
              "subject_id": f.subject_id, "path_id": f.path_id}
             for f in db.query(CompetencyFramework).all()]
-
-
-@router.get("/competencies/frameworks/{framework_id}/pdf")
-def framework_pdf(framework_id: str, db: Session = Depends(get_db)):
-    from ..services.competency_sheet import render_competency_sheet
-    framework = db.get(CompetencyFramework, framework_id)
-    if not framework: raise HTTPException(404, "Référentiel inconnu")
-    if not db.query(Competency).filter_by(framework_id=framework.id).first():
-        raise HTTPException(422, "Ce référentiel ne contient pas encore de compétences")
-    return Response(render_competency_sheet(db, framework), media_type="application/pdf",
-                    headers={"Content-Disposition": 'attachment; filename="competences.pdf"'})
 
 
 @router.get("/competencies")
@@ -101,7 +89,7 @@ def competencies_tree(framework_id: str, db: Session = Depends(get_db)):
 # ------------------------------------------------------------- paramètres
 
 class ProviderIn(BaseModel):
-    provider: str        # mathpix | deepseek-flash | deepseek-pro | anthropic | mistral | gemini
+    provider: str        # mathpix | deepseek-flash | deepseek-pro | anthropic
     model: str = ""
     secret: str = ""
     active: bool = True
@@ -238,9 +226,9 @@ def ocr_report(since_days: int | None = None, mode: str | None = None, zone_clas
                db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
     """Diagnostic de la lecture OCR multicouche (admin, lecture seule). Même JSON que
     `scripts/ocr_report.py --json`."""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     from ..services import ocr_analysis
-    since = datetime.utcnow() - timedelta(days=since_days) if since_days else None
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=since_days) if since_days else None
     return ocr_analysis.build_report(db, since=since, mode=mode or None, zone_class=zone_class or None)
 
 
@@ -343,16 +331,11 @@ def costs(db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------- dashboard
 
-@router.get("/dashboard")
-def dashboard(db: Session = Depends(get_db)):
-    # les lots des classes archivées sont exclus
-    batches = (db.query(ScanBatch)
-               .join(Assessment, ScanBatch.assessment_id == Assessment.id)
-               .join(SchoolClass, Assessment.class_id == SchoolClass.id)
-               .filter(SchoolClass.archived_at.is_(None))
-               .order_by(ScanBatch.created_at.desc()).limit(6).all())
-    pending_reviews = db.query(ManualReview).filter(ManualReview.resolved_at.is_(None)).count()
-
+@router.get("/dashboard/classes")
+def dashboard_classes(db: Session = Depends(get_db)):
+    """Maîtrise moyenne et rappels dus par classe. À part de /dashboard (interrogée
+    toutes les 10 s) : ces chiffres ne bougent qu'après une correction, l'écran les
+    relit toutes les 5 minutes (audit du 2026-12-04, décision 20)."""
     classes = []
     for c in db.query(SchoolClass).filter(SchoolClass.archived_at.is_(None)).all():
         student_ids = [s.id for s in c.students if s.active]
@@ -364,9 +347,25 @@ def dashboard(db: Session = Depends(get_db)):
         classes.append({"id": c.id, "name": c.name, "grade_level": c.grade_level,
                         "students": len(student_ids),
                         "avg_mastery": round(avg, 2), "due_competencies": due})
+    return classes
 
-    assessments = {a.id: a for a in db.query(Assessment).all()}
-    class_grades = {c.id: c.grade_level for c in db.query(SchoolClass).all()}
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db)):
+    # les lots des classes archivées sont exclus
+    batches = (db.query(ScanBatch)
+               .join(Assessment, ScanBatch.assessment_id == Assessment.id)
+               .join(SchoolClass, Assessment.class_id == SchoolClass.id)
+               .filter(SchoolClass.archived_at.is_(None))
+               .order_by(ScanBatch.created_at.desc()).limit(6).all())
+    pending_reviews = db.query(ManualReview).filter(ManualReview.resolved_at.is_(None)).count()
+
+    # seulement les sujets des 6 lots affichés (avant : TOUS les sujets, JSON compris, toutes les 10 s)
+    batch_assessments = {b.assessment_id for b in batches}
+    assessments = ({a.id: a for a in db.query(Assessment).filter(Assessment.id.in_(batch_assessments))}
+                   if batch_assessments else {})
+    class_grades = {c.id: c.grade_level for c in db.query(SchoolClass).filter(
+        SchoolClass.id.in_({a.class_id for a in assessments.values()}))} if assessments else {}
     return {
         "pending_reviews": pending_reviews,
         "recent_batches": [{"id": b.id, "status": b.status,
@@ -377,7 +376,6 @@ def dashboard(db: Session = Depends(get_db)):
                                 assessments[b.assessment_id].class_id, "")
                             if b.assessment_id in assessments else "",
                             "created_at": str(b.created_at)} for b in batches],
-        "classes": classes,
         "assessments_draft": db.query(Assessment).filter_by(status="draft").count(),
         "system": {"data_dir": str(settings.data_dir),
                    "version": __version__, "build_sha": settings.build_sha},

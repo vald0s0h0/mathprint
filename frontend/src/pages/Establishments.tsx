@@ -5,13 +5,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, openFile } from '../api'
 import ActionsMenu from '../components/ActionsMenu'
-import AppreciationsModal from '../components/AppreciationsModal'
+import { AppreciationsModal, SubjectWizard, SujetWizard } from '../components/lazyModals'
 import ClassEditor, { type Catalog, type ClassRow, type SchoolRow, type TeacherRow, type Teaching, type YearRow, options, showError } from '../components/ClassEditor'
 import PrintButton from '../components/PrintButton'
 import PdfPreviewModal from '../components/PdfPreview'
 import { useAppState } from '../state/AppState'
-import SubjectWizard from './subjects/SubjectWizard'
+import { usePolling } from '../utils/usePolling'
 import styles from './Establishments.module.css'
+import { count } from '../utils/plural'
 
 type Work = { id: string; title: string; class_id: string; class_name: string; school_id: string; school_name: string; teacher_name: string; subject_name: string; stage: string; status: string; duplex: boolean; service_active: boolean; service_mode: string; copy_count: number; absent_count: number; batch_id: string | null; error: string | null; delivery_due_at: string | null; note: string; subjects_delivered_at: string | null; at_school: boolean; days_at_school: number | null; collection_overdue: boolean; compte_rendu?: boolean; feuilles?: boolean }
 type Dashboard = { counts: Record<string, number>; assessments: Work[]; lots_at_schools: number; overdue_collection_count: number }
@@ -44,6 +45,12 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
   const [teacherModal, setTeacherModal] = useState(false); const [teacherEdit, setTeacherEdit] = useState<string | null>(null); const [teacherForm, setTeacherForm] = useState(emptyTeacher)
   const [classModal, setClassModal] = useState(false); const [classEdit, setClassEdit] = useState<ClassRow | null>(null)
   const [wizard, setWizard] = useState(false); const [wizardClass, setWizardClass] = useState<ClassRow | null>(null)
+  // Même interrupteur que l'onglet Sujets (décision 80) : l'Atelier suit le nouvel assistant
+  // dès qu'il est activé ; l'ancien reste en place derrière (audit du 04/12, décision 7).
+  const [newWizard, setNewWizard] = useState(false)
+  useEffect(() => {
+    api.get<{ enabled: boolean }>('/api/sujets/enabled').then((x) => setNewWizard(x.enabled)).catch(() => {})
+  }, [])
   const [inviteUrl, setInviteUrl] = useState(''); const [preview, setPreview] = useState<string | null>(null)
   // Lot corrigé : réimpression de l'overlay et appréciations, ouvertes depuis le menu ⋮.
   const [reprint, setReprint] = useState<string | null>(null); const [appreciations, setAppreciations] = useState<string | null>(null)
@@ -72,10 +79,7 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
     } catch (e) { setError((e as Error).message) }
   }, [schoolId, atelier])
   useEffect(() => { refreshLists().catch(showError) }, [refreshLists])
-  useEffect(() => {
-    if (!atelier) return
-    void refreshWork(); const timer = setInterval(refreshWork, 5000); return () => clearInterval(timer)
-  }, [refreshWork, atelier])
+  usePolling(refreshWork, 5000, atelier)
   async function act(fn: () => Promise<unknown>, after?: () => void) {
     setBusy(true)
     try { await fn(); await refreshLists(); await refreshWork(); after?.() }
@@ -177,7 +181,7 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
             <Text size="xs" c="dimmed">{a.teacher_name} · {a.copy_count} copies{a.absent_count > 0 ? ` · ${a.absent_count} absents` : ''}</Text>
             {a.at_school && a.subjects_delivered_at && <Group gap="xs">
               <Text size="xs" c={a.collection_overdue ? 'red' : 'dimmed'} fw={a.collection_overdue ? 600 : 400}>
-                Dans l’établissement depuis {a.days_at_school} jour{a.days_at_school === 1 ? '' : 's'} · livré le {new Date(a.subjects_delivered_at).toLocaleDateString('fr-FR')}
+                Dans l’établissement depuis {count(a.days_at_school, 'jour(s)')} · livré le {new Date(a.subjects_delivered_at).toLocaleDateString('fr-FR')}
               </Text>
               {a.collection_overdue && <Badge size="xs" color="red" variant="light">Plus d’une semaine</Badge>}
             </Group>}
@@ -227,7 +231,9 @@ export default function Establishments({ mode }: { mode: 'atelier' | 'admin' }) 
       </Stack></Tabs.Panel>}
     </Tabs>
     <ClassEditor supervised opened={classModal} onClose={() => setClassModal(false)} onSaved={() => { refreshLists().catch(showError) }} schoolId={schoolId || undefined} editing={classEdit} />
-    <SubjectWizard opened={wizard} classes={(wizardClass ? [wizardClass] : visibleClasses).filter(c => !c.archived)} onClose={() => setWizard(false)} onCreated={() => { setWizard(false); void refreshWork() }} />
+    {newWizard
+      ? <SujetWizard opened={wizard} classes={(wizardClass ? [wizardClass] : visibleClasses).filter(c => !c.archived)} onClose={() => setWizard(false)} onCreated={() => void refreshWork()} />
+      : <SubjectWizard opened={wizard} classes={(wizardClass ? [wizardClass] : visibleClasses).filter(c => !c.archived)} onClose={() => setWizard(false)} onCreated={() => { setWizard(false); void refreshWork() }} />}
     <PdfPreviewModal assessmentId={preview} opened={!!preview} onClose={() => setPreview(null)} />
     <Modal opened={schoolModal} onClose={() => setSchoolModal(false)} title={schoolEdit ? 'Modifier l’établissement' : 'Nouvel établissement'} size="lg"><Stack>
       <TextInput label="Nom" value={schoolForm.name} onChange={e => setSchoolForm({ ...schoolForm, name: e.currentTarget.value })} />

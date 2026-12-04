@@ -14,6 +14,7 @@ import {
   LIBELLE_CANAL, heure, kn, type Brouillon, type CompteCourt, type Correctif, type Etat, type Fiche, type Message,
   type Retour, type Travail,
 } from './knApi'
+import { count, plural } from '../../utils/plural'
 
 type Vue = 'a-valider' | 'programmes' | 'a-traiter' | 'recus' | 'envoyes' | 'activite' | 'retours'
 type Element =
@@ -158,8 +159,8 @@ export default function Messages() {
 }
 
 const VIDE: Record<Vue, string> = {
-  'a-valider': 'Rien à valider. L\'agent prépare les relances chaque matin à 6 h 45.',
-  programmes: 'Aucun envoi programmé.', 'a-traiter': 'Aucun message en attente d\'un agent.',
+  'a-valider': 'Rien à valider. L’agent prépare les relances chaque matin à 6 h 45.',
+  programmes: 'Aucun envoi programmé.', 'a-traiter': 'Aucun message en attente d’un agent.',
   recus: 'Aucun message reçu.', envoyes: 'Aucun envoi.', activite: 'Aucune activité.', retours: 'Aucun correctif proposé.',
 }
 
@@ -187,7 +188,7 @@ function Objectifs() {
   const sem = (o.objectifs.semaine || {}) as Record<string, number>
   return (
     <Tooltip multiline w={280} label={`Semaine du ${o.semaine_du.slice(8, 10)}/${o.semaine_du.slice(5, 7)} · objectifs : `
-      + `${sem.premiers_contacts ?? '?'} premiers contacts, ${sem.rdv_direction ?? '?'} RV direction, ${sem.essais_proposes ?? '?'} essai(s) proposé(s) (00-direction/parametres.yaml)`}>
+      + `${sem.premiers_contacts ?? '?'} premiers contacts, ${sem.rdv_direction ?? '?'} RV direction, ${sem.essais_proposes ?? '?'} ${plural(sem.essais_proposes ?? 0, 'essai(s) proposé(s)')} (00-direction/parametres.yaml)`}>
       <Text size="xs" c="dimmed">
         {o.realise.messages_envoyes} envoyés · {o.realise.reponses_recues} réponses · {o.realise.rdv_planifies}/{sem.rdv_direction ?? '?'} RV
       </Text>
@@ -207,9 +208,9 @@ function Ligne({ e, actif, onClick }: { e: Element; actif: boolean; onClick: () 
           <Text size="sm" fw={600} lineClamp={1} style={{ flex: 1 }}>{b.compte_nom || b.destinataire || 'Sans compte'}</Text>
           {b.statut === 'echec' && <Badge size="xs" color="red">échec</Badge>}
           {b.statut === 'a-revoir' && <Badge size="xs" color="yellow">à revoir</Badge>}
-          {b.statut === 'en-revision' && <Badge size="xs" color="violet">l'agent refait</Badge>}
-          {b.statut === 'en-relecture' && <Badge size="xs" color="violet">l'agent relit</Badge>}
-          {b.statut === 'envoi-en-cours' && <Badge size="xs" color="blue">attente de l'accusé WhatsApp</Badge>}
+          {b.statut === 'en-revision' && <Badge size="xs" color="violet">l’agent refait</Badge>}
+          {b.statut === 'en-relecture' && <Badge size="xs" color="violet">l’agent relit</Badge>}
+          {b.statut === 'envoi-en-cours' && <Badge size="xs" color="blue">attente de l’accusé WhatsApp</Badge>}
           {b.statut === 'echec' && <Badge size="xs" color="red">non parti</Badge>}
         </Group>
         <Text size="xs" c="dimmed" lineClamp={2}>{b.objet ? `${b.objet} · ` : ''}{b.texte}</Text>
@@ -248,7 +249,7 @@ function Ligne({ e, actif, onClick }: { e: Element; actif: boolean; onClick: () 
           <Badge size="xs" color={t.statut === 'echec' ? 'red' : t.statut === 'fait' ? 'teal' : 'gray'}>{t.statut}</Badge>
         </Group>
         <Text size="xs" c="dimmed" lineClamp={2}>{t.erreur || t.resume}</Text>
-        <Text size="10px" c="dimmed" mt={2}>{heure(t.fin || t.cree)}{t.fichiers.length ? ` · ${t.fichiers.length} fichier(s)` : ''}</Text>
+        <Text size="10px" c="dimmed" mt={2}>{heure(t.fin || t.cree)}{t.fichiers.length ? ` · ${count(t.fichiers.length, 'fichier(s)')}` : ''}</Text>
       </UnstyledButton>
     )
   }
@@ -373,8 +374,8 @@ function ActionsMessage({ m, fil, comptes, onAction }: { m: Message; fil: Messag
             {!m.compte && (
               <Select size="xs" searchable label="Rattacher à un compte" data={options} value={compte} onChange={setCompte} w={280} />
             )}
-            {!m.compte && compte && <Button size="xs" onClick={() => act(kn.rattacher(m.id, compte), 'Rattaché ; l\'agent traite le message')}>Rattacher</Button>}
-            <Button size="xs" variant="light" onClick={() => act(kn.statutMessage(m.id, 'commercial'), 'Confié à l\'agent commercial')}>
+            {!m.compte && compte && <Button size="xs" onClick={() => act(kn.rattacher(m.id, compte), 'Rattaché ; l’agent traite le message')}>Rattacher</Button>}
+            <Button size="xs" variant="light" onClick={() => act(kn.statutMessage(m.id, 'commercial'), 'Confié à l’agent commercial')}>
               Traiter comme commercial
             </Button>
             <Button size="xs" variant="default" onClick={() => act(kn.statutMessage(m.id, 'traite'), 'Marqué traité')}>Traité</Button>
@@ -394,9 +395,9 @@ function Demande({ compte }: { compte: string }) {
   const [texte, setTexte] = useState('')
   return (
     <Group gap={4} mt="md" wrap="nowrap">
-      <TextInput size="xs" style={{ flex: 1 }} placeholder="Demander à l'agent (« propose une relance par vocal »)"
+      <TextInput size="xs" style={{ flex: 1 }} placeholder="Demander à l’agent (« propose une relance par vocal »)"
         value={texte} onChange={(e) => setTexte(e.currentTarget.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && texte.trim()) kn.demande(compte, texte).then(() => { setTexte(''); notifications.show({ message: 'Demande transmise à l\'agent' }) }).catch(erreur) }} />
+        onKeyDown={(e) => { if (e.key === 'Enter' && texte.trim()) kn.demande(compte, texte).then(() => { setTexte(''); notifications.show({ message: 'Demande transmise à l’agent' }) }).catch(erreur) }} />
     </Group>
   )
 }
@@ -446,7 +447,7 @@ function NoteModal({ ouvert, onClose, comptes }: { ouvert: boolean; onClose: () 
   async function envoyer() {
     try {
       await kn.note(compte, texte)
-      notifications.show({ message: 'Noté : l\'agent met la fiche à jour et propose la suite' })
+      notifications.show({ message: 'Noté : l’agent met la fiche à jour et propose la suite' })
       setTexte(''); setCompte(null); onClose()
     } catch (e) { erreur(e) }
   }
@@ -454,10 +455,10 @@ function NoteModal({ ouvert, onClose, comptes }: { ouvert: boolean; onClose: () 
     <Modal opened={ouvert} onClose={onClose} title="Noter un échange (appel, visite, rencontre)" size="lg">
       <Stack>
         <Select searchable label="Compte" data={options} value={compte} onChange={setCompte} placeholder="Établissement ou tutelle" />
-        <Textarea autosize minRows={4} label="Ce qui s'est passé" value={texte} onChange={(e) => setTexte(e.currentTarget.value)}
-          placeholder="Appelé M. Kabi : d'accord pour l'essai en 3e B, veut voir la directrice d'abord. Rappeler lundi."
+        <Textarea autosize minRows={4} label="Ce qui s’est passé" value={texte} onChange={(e) => setTexte(e.currentTarget.value)}
+          placeholder="Appelé M. Kabi : d’accord pour l’essai en 3e B, veut voir la directrice d’abord. Rappeler lundi."
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) envoyer() }} />
-        <Group justify="flex-end"><Button onClick={envoyer} disabled={!texte.trim()}>Envoyer à l'agent</Button></Group>
+        <Group justify="flex-end"><Button onClick={envoyer} disabled={!texte.trim()}>Envoyer à l’agent</Button></Group>
       </Stack>
     </Modal>
   )

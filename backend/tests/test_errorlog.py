@@ -43,9 +43,19 @@ def test_unhandled_500_is_logged_with_real_message(app_client):
     entries = errorlog.tail()
     assert len(entries) == 1
     e = entries[0]
-    assert e["method"] == "GET" and e["path"] == "/api/_boom"
+    assert e["method"] == "GET" and e["path"] == "/api/_boom" and len(e["ref"]) == 6
     assert e["error"] == "ValueError: explosion de test"
     assert "explosion de test" in e["traceback"]  # stack complète capturée
+
+
+def test_autonomous_edition_shows_only_a_reference(app_client, monkeypatch):
+    """Sur le NAS (professeurs), le message technique reste dans le journal."""
+    monkeypatch.setattr(cfg, "edition", "autonome")
+    resp = app_client.get("/api/_boom")
+    assert resp.status_code == 500
+    ref = errorlog.tail()[0]["ref"]
+    assert resp.json()["detail"] == f"Erreur interne (réf. {ref})"
+    assert "explosion" not in resp.text
 
 
 def test_http_exceptions_are_not_logged(app_client):

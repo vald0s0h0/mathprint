@@ -106,7 +106,6 @@ def to_surface(raw: str | None, zone_class: str = "text_line") -> str:
     s = unicodedata.normalize("NFC", raw or "")
     if not s.strip():
         return ""
-    math = zone_class in _MATH or zone_class == "math_line"
     # habillage
     s = s.replace("$$", " ").replace("$", " ")
     for a, b in (("\\(", " "), ("\\)", " "), ("\\[", " "), ("\\]", " ")):

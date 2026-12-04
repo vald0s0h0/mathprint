@@ -366,8 +366,12 @@ def test_cascade_without_worker_stays_pending_and_resumes_on_return(world, mathp
     db = world.db
     set_mode(db, "cascade")
     pipeline.process_batch(db, world.make_batch())
+    ticks = []
     for _ in range(3):
-        db.expire_all(); ocr_cascade.tick(db)                              # le Mac est éteint
+        db.expire_all(); ticks.append(ocr_cascade.tick(db))                # le Mac est éteint
+    # rien n'a bougé : les découpes ne sont plus relues après le premier tour
+    assert ticks[-1]["skipped"] == db.query(OcrCrop).filter(
+        OcrCrop.status.in_(("pending", "local_done"))).count() > 0
     db.expire_all()
     b = db.query(ScanBatch).one()
     assert b.status == "ocr_local_pending"

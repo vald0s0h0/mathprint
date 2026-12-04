@@ -66,14 +66,6 @@ def encode_pages_to_pdf(images: "list[np.ndarray | bytes]") -> bytes:
     return buf.getvalue()
 
 
-def page_already_registered(db: Session, page_id: str) -> bool:
-    """Page déjà enregistrée par un dépôt précédent (dédup inter-dépôts)."""
-    return db.query(ScannedPage).filter(
-        ScannedPage.page_id == page_id,
-        ScannedPage.status.in_(("registered", "graded", "finalized")),
-    ).first() is not None
-
-
 def page_assessment(db: Session, page_id: str) -> str | None:
     page = db.get(DocumentPage, page_id)
     copy = db.get(Copy, page.copy_id) if page else None

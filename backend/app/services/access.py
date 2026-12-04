@@ -206,10 +206,8 @@ def check_route(user, request):
     if path.startswith(_ADMIN_ONLY):
         raise HTTPException(403, "Réservé à l’administrateur")
     if path.startswith("/api/content/") and method not in _READ:
-        if path not in ("/api/content/card-preview.png", "/api/content/figures/render"):
+        if path != "/api/content/card-preview.png":
             raise HTTPException(403, "Seul l’administrateur peut modifier les exercices")
-    if path == "/api/assessments/exercises/ai-prepare":
-        raise HTTPException(403, "Seul l’administrateur peut générer des exercices")
     if user.role == "corrector" and method not in _READ and path.startswith(_MANAGEMENT):
         if not (path.startswith(_ATELIER_TRACKING) and method == "PATCH"):
             raise HTTPException(403, "Réservé à l’administrateur")
@@ -219,7 +217,7 @@ def check_path_resources(db, request):
     models = {"assessment_id": m.Assessment, "class_id": m.SchoolClass,
         "student_id": m.Student, "batch_id": m.ScanBatch, "copy_id": m.Copy,
         "report_id": m.StudentReport, "response_id": m.StudentResponse,
-        "review_id": m.ManualReview, "scanned_page_id": m.ScannedPage,
+"scanned_page_id": m.ScannedPage,
         "school_id": m.School, "teacher_id": m.TeacherProfile}
     for key, model in models.items():
         value = request.path_params.get(key)

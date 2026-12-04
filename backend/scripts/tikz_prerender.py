@@ -68,7 +68,7 @@ def collect() -> dict[str, str]:
 
 def refresh_drafts() -> int:
     """Image des brouillons forge en TikZ, recompilée si la charte a changé."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     from app.db import SessionLocal
     from app.models import IndigoExercise
     from app.services import indigo
@@ -89,7 +89,7 @@ def refresh_drafts() -> int:
             if not path.exists() or path.read_bytes() != png:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(png)
-                row.updated_at = datetime.utcnow()
+                row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 updated += 1
         db.commit()
     finally:

@@ -173,16 +173,6 @@ def fits(value, width: float, height: float) -> bool:
     return w <= width + 0.01 and h <= height + 0.01
 
 
-def rows_needed(text: str, width: float) -> int:
-    """Lignes de rédaction qu'occupe un texte, sur une largeur donnée."""
-    return max(1, len(wrap(plain(text), width)))
-
-
-def row_count(steps: list[str], width: float) -> int:
-    """Une étape commence sa ligne, comme sur une copie."""
-    return sum(rows_needed(step, width) for step in steps if str(step or "").strip())
-
-
 def label(value) -> str:
     written = forms(value)
     return "/".join(written) if len(written) == 2 else written[0]

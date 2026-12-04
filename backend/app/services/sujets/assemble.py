@@ -9,6 +9,8 @@ classe a l'historique qu'elle demande ; sinon, toute la classe reçoit le plan c
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy.orm import Session
 
 from ...models import Assessment, ClassTeaching, SchoolClass, Sujet, User
@@ -34,6 +36,35 @@ def _variants(sujet: Sujet) -> list[dict]:
     return out
 
 
+def _class_rows(db: Session, sujet: Sujet) -> list[tuple[SchoolClass, ClassTeaching, object]]:
+    out = []
+    for class_id in sujet.class_ids_json or []:
+        cls = db.get(SchoolClass, class_id)
+        if cls is None or cls.archived_at is not None:
+            continue
+        teaching = db.query(ClassTeaching).filter_by(class_id=cls.id, subject_id=sujet.subject_id).first()
+        fw = framework_for(db, cls, sujet.subject_id, sujet.group_id)
+        if teaching is None or fw is None:
+            raise ValueError(f"{cls.name} : aucun enseignement de cette matière")
+        out.append((cls, teaching, fw))
+    return out
+
+
+def check_classes(db: Session, sujet: Sujet) -> None:
+    """Vérifie, sans rien écrire, que chaque classe peut recevoir sa passation."""
+    if not _variants(sujet):
+        raise ValueError("Le sujet n'a aucun exercice")
+    if not _class_rows(db, sujet):
+        raise ValueError("Aucune classe active pour ce sujet")
+
+
+def _date(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
 def create_passations(db: Session, sujet: Sujet, user: User | None, *,
                       dates: dict | None = None, font_size: int = 10) -> list[str]:
     s = sujet.settings_json or {}
@@ -42,21 +73,15 @@ def create_passations(db: Session, sujet: Sujet, user: User | None, *,
         raise ValueError("Le sujet n'a aucun exercice")
     competency_ids = list(dict.fromkeys(sujet.competency_ids_json or []))
     created = []
-    for class_id in sujet.class_ids_json or []:
-        cls = db.get(SchoolClass, class_id)
-        if cls is None:
-            continue
-        teaching = db.query(ClassTeaching).filter_by(class_id=cls.id, subject_id=sujet.subject_id).first()
-        fw = framework_for(db, cls, sujet.subject_id, sujet.group_id)
-        if teaching is None or fw is None:
-            raise ValueError(f"{cls.name} : aucun enseignement de cette matière")
+    for cls, teaching, fw in _class_rows(db, sujet):
         pages = max(1, min(6, int(s.get("pages") or 1)))
         a = Assessment(class_id=cls.id, subject_id=sujet.subject_id, group_id=sujet.group_id,
                        framework_id=fw.id, teacher_profile_id=teaching.teacher_id,
                        created_by=user.id if user else None, sujet_id=sujet.id,
                        type="control" if s.get("note", "control") == "control" else "training",
                        title=sujet.title or "Sujet", pages_target=pages, duplex=pages >= 2,
-                       note_base=int(s.get("base") or 20))
+                       note_base=int(s.get("base") or 20),
+                       scheduled_at=_date((dates or {}).get(cls.id)))
         assert_service_active(db, a)
         perso = s.get("diff") == "perso"
         corrected = student_history.corrected_subjects(db, cls.id, sujet.subject_id, sujet.group_id)

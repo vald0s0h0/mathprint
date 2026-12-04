@@ -46,8 +46,8 @@ export default function ShortcutsSettings({ scope }: { scope: 'personal' | 'defa
     <SettingsSection style={scope === 'personal' ? { maxWidth: 640 } : undefined}
       title={scope === 'personal' ? 'Mes raccourcis de correction' : 'Raccourcis de correction par défaut'}
       description={<>
-        Une touche attribue une fraction des points de l'exercice dans la modale
-        « Corriger manuellement » (les touches s'affichent sur les boutons). Une seule
+        Une touche attribue une fraction des points de l’exercice dans la modale
+        « Corriger manuellement » (les touches s’affichent sur les boutons). Une seule
         lettre par action.
         {scope === 'default' && ' Chaque utilisateur peut choisir les siens dans ses paramètres (roue crantée).'}
       </>}>

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ...models import (
     Assessment, Competency, Copy, CopyItem, ExercisePreference, GeneratedExercise,
 )
-from .. import generation, manual_subject, pdfgen, sheet_engine
+from .. import manual_subject, pdfgen, sheet_engine
 from ..runtime_settings import doc_templates
 from . import catalog
 
@@ -49,7 +49,7 @@ def template(kind: str, pages: int, gabarit: dict | None = None) -> list[dict]:
                           small=True) for i in range(6)]
         return per_page * pages
     if kind == "probleme":
-        return [_role("situation", "Problème", 3, "XL" if pages == 1 else "XL", ["ocrn", "ocr1", "cv"],
+        return [_role("situation", "Problème", 3, "XL", ["ocrn", "ocr1", "cv"],
                       situation=True)]
     if kind == "examen" and gabarit:
         roles = [_role(r["role"], r["label"], r.get("level", 2), r.get("size", "M"), r.get("modes"),
@@ -151,8 +151,10 @@ def pick(bank: Bank, *, comps: list[str], mode: str | None, modes: list[str], le
             continue
         if row.competency_id not in comps or not _row_mode_ok(row, modes):
             continue
+        # une situation ne remplit qu'un emplacement de situation, et réciproquement : un
+        # composite dans un emplacement « test objectif » ferait déborder la page
         is_situation = row.kind == "probleme" or row.response_type == "composite"
-        if situation != is_situation and situation:
+        if situation != is_situation:
             continue
         if max_height is not None and bank.measures.height(row) > max_height:
             continue
@@ -233,13 +235,20 @@ def _points(items: list[dict], base: int, gabarit_points: bool) -> None:
     pts = [max(0.5, round(r * 2) / 2) for r in raw]
     diff = base - sum(pts)
     order = sorted(range(len(items)), key=lambda i: -raw[i])
-    for i in itertools.cycle(order):
-        if abs(diff) < 0.25:
-            break
+    # Un tour complet sans retouche possible arrête la boucle : douze cartes sur 5 ne
+    # descendent pas sous 0,5 point chacune (le total dépasse alors un peu la base).
+    while abs(diff) >= 0.25:
         step = 0.5 if diff > 0 else -0.5
-        if pts[i] + step >= 0.5:
-            pts[i] += step
-            diff -= step
+        moved = False
+        for i in order:
+            if abs(diff) < 0.25:
+                break
+            if pts[i] + step >= 0.5:
+                pts[i] += step
+                diff -= step
+                moved = True
+        if not moved:
+            break
     for it, p in zip(items, pts):
         it["points"] = int(p) if float(p).is_integer() else p
 

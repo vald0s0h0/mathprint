@@ -16,7 +16,6 @@ se trouve, pour que l'auteur corrige sans regarder l'image.
 """
 from __future__ import annotations
 
-import io
 import re
 
 DPI = 300
@@ -198,25 +197,6 @@ def inspect_pdf(pdf: bytes) -> list[str]:
                     problems.append(f"{_name(first['text'])} et {_name(second['text'])} se recouvrent "
                                     f"({_where(first['bbox'], page.rect)}) : écarte-les")
         return problems
-
-
-def render_debug(pdf: bytes) -> bytes:
-    """Image de mise au point : encre des textes en rouge, traits retenus en bleu."""
-    import fitz
-    import numpy as np
-    from PIL import Image
-    with fitz.open(stream=pdf, filetype="pdf") as doc:
-        full = _gray(pdf)
-        bare = _gray(_without_text(pdf))
-        ink = np.abs(full - bare).max(axis=2) > 40
-        strokes = _stroke_mask(doc[0], ink.shape)
-    out = np.full((*ink.shape, 3), 255, dtype=np.uint8)
-    out[strokes] = (60, 110, 220)
-    out[ink] = (220, 40, 40)
-    out[ink & strokes] = (0, 0, 0)
-    buf = io.BytesIO()
-    Image.fromarray(out).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 # ------------------------------------------------------------------ carte entière

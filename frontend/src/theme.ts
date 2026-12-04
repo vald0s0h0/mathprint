@@ -29,6 +29,9 @@ const ACCENTS = ['blue', 'green', 'red', 'orange'] as const
 
 export const cssVariablesResolver: CSSVariablesResolver = () => {
   const light: Record<string, string> = {
+    // Fond de la zone principale : gris très clair pour détacher les cartes,
+    // qui gardent le fond --mantine-color-body (blanc / dark-7).
+    '--mp-app-bg': '#F3F4F6',
     '--mp-text-strong': 'var(--mantine-color-gray-8)',
     '--mp-surface-sunken': 'var(--mantine-color-gray-0)',
     '--mp-surface-muted': 'var(--mantine-color-gray-1)',
@@ -44,6 +47,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => {
     '--mp-review-strong-border': '#E03131',
   }
   const dark: Record<string, string> = {
+    '--mp-app-bg': '#1A1A1A',
     '--mp-text-strong': 'var(--mantine-color-dark-0)',
     '--mp-surface-sunken': 'var(--mantine-color-dark-8)',
     '--mp-surface-muted': 'var(--mantine-color-dark-5)',

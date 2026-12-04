@@ -22,7 +22,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
-from ..models import OcrCrop, OcrDecision, OcrEngineRead, OcrJob, ResponseZone, SystemSetting
+from ..models import OcrCrop, OcrDecision, OcrEngineRead, OcrJob, SystemSetting
 from . import runtime_settings as rs
 from .ocr_surface import to_surface
 

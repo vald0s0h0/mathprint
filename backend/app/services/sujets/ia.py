@@ -112,14 +112,3 @@ def ask(system: str, text: str, *, usage: list | None = None, effort: str = "",
     raise IAUnavailable("Aucun moteur d'IA disponible" + (f" (essayés : {', '.join(tried)})" if tried else ""),
                         retry)
 
-
-def tokens_of(usage: list[dict]) -> int:
-    """Tokens consommés d'après les relevés des lignes de commande (entrée, cache
-    compris, et sortie) ; à défaut, une estimation à 4 caractères par token."""
-    total = 0
-    for line in usage or []:
-        u = line.get("usage") or {}
-        known = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens",
-                                                  "cache_read_input_tokens", "cache_creation_input_tokens"))
-        total += known or int(line.get("chars_in", 0) / 4)
-    return total

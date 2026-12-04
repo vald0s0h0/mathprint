@@ -11,23 +11,24 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, Eye, Inbox, PencilLine, RefreshCw, ScanLine,
+  AlertTriangle, Archive, ChevronLeft, ChevronRight, Eye, Inbox, PencilLine, RefreshCw, ScanLine,
   Trash2, Upload,
 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, getToken } from '../api'
+import { api, authBlob } from '../api'
 import ActionsMenu from '../components/ActionsMenu'
 import MathText, { MathAnswer } from '../components/MathText'
 import { type Segment, stepWidths } from '../components/SegmentBar'
 import { type LateJob, lateJobNames } from '../components/LateJobs'
 import ScanLotRow, { type AppreciationProgress, type Lot, type LotHandlers, type LotStage, type OcrLocal } from '../components/ScanLotRow'
 import PrintButton from '../components/PrintButton'
-import OcrAssistant, { type OcrBatchRef } from '../components/OcrAssistant'
+import type { OcrBatchRef } from '../components/OcrAssistant'
+import { OcrAssistant, RefineCorrectionModal } from '../components/lazyModals'
 import FeedbackEditor from '../components/FeedbackEditor'
-import RefineCorrectionModal from '../components/RefineCorrectionModal'
 import SlideshowOverlay, { exportSlideshow } from '../components/SlideshowOverlay'
 import { useAppState } from '../state/AppState'
+import { count, plural } from '../utils/plural'
 
 type Batch = {
   id: string; assessment_id: string; status: string; page_count: number
@@ -41,6 +42,8 @@ type Batch = {
   overlay_stale: boolean; overlay_rebuilding: boolean
   error: string | null; pending_reviews: number; pending_ocr: number; pending_llm: number
   pending_llm_queued?: number
+  /** Correction par l’IA sur le serveur (NAS) : en cours, en file ou en pause. */
+  llm_job?: { state: 'running' | 'queued' | 'paused'; message?: string; until?: string } | null
   // lecture locale sur le Mac (mode cascade) : découpes lues / total, worker joignable ?
   ocr_local?: OcrLocal | null
   // élèves jamais revenus à la finalisation (jamais pénalisés, cf. services
@@ -51,6 +54,8 @@ type Batch = {
   // compte rendu de l'évaluation rédigé (fenêtre Appréciations)
   compte_rendu?: boolean
   ocr_threshold: number
+  // lot rangé (backend services.batch_archive) : masqué sauf « Archives »
+  archived?: boolean; archived_at?: string | null
   segments: Segment[]; created_at: string
   // Enchaînements déposés après la validation : un job par dépôt (services.late_copies)
   late_jobs?: LateJob[]; first_wave_status?: string
@@ -335,8 +340,7 @@ function ScanImage({ responseId, cellIndex, expectedOverlay = false, large = fal
     if (cellIndex != null) params.set('cell', String(cellIndex))
     if (expectedOverlay) params.set('expected_overlay', 'true')
     const q = params.size ? `?${params.toString()}` : ''
-    fetch(`/api/scans/responses/${responseId}/scan${q}`, { headers: { Authorization: `Bearer ${getToken()}` } })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`${r.status}`))))
+    authBlob(`/api/scans/responses/${responseId}/scan${q}`)
       .then((b) => { revoke = URL.createObjectURL(b); setUrl(revoke) })
       .catch(() => setFailed(true))
     return () => { if (revoke) URL.revokeObjectURL(revoke) }
@@ -348,7 +352,7 @@ function ScanImage({ responseId, cellIndex, expectedOverlay = false, large = fal
   )
   if (!url) return <Text size="xs" c="dimmed" p="sm">Chargement du scan…</Text>
   return (
-    <img src={url} alt="Scan de la réponse de l'élève"
+    <img src={url} alt="Scan de la réponse de l’élève"
       style={{ maxWidth: '100%', maxHeight: 260, objectFit: 'contain',
         ...(large ? { maxHeight: 430 } : {}),
         border: '1px solid var(--mp-border-subtle)', borderRadius: 4, background: '#fff' }} />
@@ -398,6 +402,7 @@ export default function Corrections() {
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({})
   const [loaded, setLoaded] = useState(false)
   const [resetTarget, setResetTarget] = useState<Batch | null>(null)
+  const [showArchived, setShowArchived] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [sandboxUploading, setSandboxUploading] = useState(false)
   const [sandboxResults, setSandboxResults] = useState<SandboxResult[]>([])
@@ -438,7 +443,7 @@ export default function Corrections() {
     if (inFlight.current) return inFlight.current
     // le .then ne se déclenche qu'en cas de succès : un poll qui échoue ne vide
     // jamais la liste déjà affichée (pas de « plus aucune donnée » transitoire).
-    const p = api.get<Batch[]>('/api/scans/batches')
+    const p = api.get<Batch[]>('/api/scans/batches?include_archived=true')
       .then((r) => { setBatches(r); setLoaded(true) })
       .catch(() => {})
       .finally(() => { inFlight.current = null })
@@ -496,7 +501,7 @@ export default function Corrections() {
         (x.status === 'duplicate_file' ? 1 : 0), 0)
       notifications.show({
         color: 'green',
-        message: `${pages} page(s) conservée(s) dans l’ordre${dups ? `, ${dups} doublon(s) détecté(s)` : ''}`,
+        message: `${count(pages, 'page(s) conservée(s)')} dans l’ordre${dups ? `, ${count(dups, 'doublon(s) détecté(s)')}` : ''}`,
       })
       refresh()
     } catch (e) {
@@ -708,7 +713,7 @@ export default function Corrections() {
         notifications.show({ color: 'orange', autoClose: 8000,
           message: `Notes validées, mais copies corrigées non générées : ${r.overlay_error}. Utilisez « Relancer » pour réessayer.` })
       } else {
-        notifications.show({ color: 'green', message: `Correction validée — ${r.evidence_created} preuve(s) de compétence, copies corrigées prêtes` })
+        notifications.show({ color: 'green', message: `Correction validée — ${count(r.evidence_created, 'preuve(s)')} de compétence, copies corrigées prêtes` })
       }
       refresh()
     } catch (e) {
@@ -741,6 +746,18 @@ export default function Corrections() {
     try {
       await api.post(`/api/scans/batches/${b.id}/refine/regenerate`)
       notifications.show({ color: 'blue', message: 'Régénération de l’overlay lancée' })
+      refresh()
+    } catch (e) {
+      notifications.show({ color: 'red', message: (e as Error).message })
+    }
+  }
+
+  async function setArchived(b: Batch, value: boolean) {
+    try {
+      await api.post(`/api/scans/batches/${b.id}/${value ? 'archive' : 'unarchive'}`)
+      notifications.show({ color: value ? 'gray' : 'blue', message: value
+        ? `« ${b.assessment_title} » archivé : retrouvez-le avec « Archives »`
+        : `« ${b.assessment_title} » ressorti des archives` })
       refresh()
     } catch (e) {
       notifications.show({ color: 'red', message: (e as Error).message })
@@ -791,6 +808,7 @@ export default function Corrections() {
       batchId: b.id, assessmentId: b.assessment_id,
       pendingLlm: isMain ? b.pending_llm : 0,
       pendingLlmQueued: isMain ? (b.pending_llm_queued ?? 0) : 0,
+      llmJob: isMain ? (b.llm_job ?? null) : null,
       onPreview: () => setPreview({ id: b.id, wave: (b.late_jobs ?? []).length ? lot.wave : undefined }),
       onOcr: () => openOcr(scoped),
       onCorrect: (s) => openCorrection(scoped, s),
@@ -805,6 +823,9 @@ export default function Corrections() {
       onChanged: refresh,
       onSlideshow: isMain ? () => setSlideshow(b.id) : undefined,
       onExportSlideshow: isMain ? () => runExportSlideshow(b) : undefined,
+      archived: !!b.archived,
+      onArchive: isMain ? () => setArchived(b, true) : undefined,
+      onUnarchive: isMain ? () => setArchived(b, false) : undefined,
     }
   }
 
@@ -825,7 +846,9 @@ export default function Corrections() {
   }
 
   const groups = useMemo(() => {
-    const filtered = batches.filter((b) => assessmentFilter ? b.assessment_id === assessmentFilter : matches(b.grade_level))
+    // un sujet précis (« Ouvrir la correction ») montre son lot même rangé
+    const filtered = batches.filter((b) => assessmentFilter ? b.assessment_id === assessmentFilter
+      : matches(b.grade_level) && !!b.archived === showArchived)
     const by = new Map<string, { cls: string; grade: string; rows: Batch[] }>()
     for (const b of filtered) {
       const key = b.class_id || b.class_name
@@ -833,7 +856,8 @@ export default function Corrections() {
       by.get(key)!.rows.push(b)
     }
     return [...by.values()].sort((x, y) => x.cls.localeCompare(y.cls))
-  }, [batches, matches, assessmentFilter])
+  }, [batches, matches, assessmentFilter, showArchived])
+  const archivedCount = batches.filter((b) => b.archived && matches(b.grade_level)).length
 
   // unité courante + la réponse (fraîche) et la case dont elle dérive
   const cur = units[idx]
@@ -876,9 +900,18 @@ export default function Corrections() {
     <Stack gap="lg">
       <Group justify="space-between">
         <div>
-          <Group><Title order={2}>Corrections</Title>{assessmentFilter && <Button variant="light" size="xs" onClick={() => setSearchParams({})}>Voir toutes les corrections</Button>}</Group>
+          <Group><Title order={2}>Corrections</Title>{assessmentFilter && <Button variant="light" size="xs" onClick={() => setSearchParams({})}>Voir toutes les corrections</Button>}
+            {!assessmentFilter && (showArchived || archivedCount > 0) && (
+              <Tooltip multiline maw={300} label="Lots rangés à la main, ou automatiquement après 2 semaines sans manipulation une fois distribués. Rien n’est effacé.">
+                <Button size="xs" variant={showArchived ? 'filled' : 'subtle'} color="gray"
+                  leftSection={<Archive size={14} />} onClick={() => setShowArchived((v) => !v)}
+                  data-testid="toggle-archived">
+                  {showArchived ? 'Retour aux corrections' : `Archives (${archivedCount})`}
+                </Button>
+              </Tooltip>
+            )}</Group>
           <Text size="sm" c="dimmed">
-            Déposez le PDF scanné — le code de chaque page l'associe au bon sujet, puis
+            Déposez le PDF scanné — le code de chaque page l’associe au bon sujet, puis
             corrigez et validez pour imprimer les copies corrigées.
           </Text>
         </div>
@@ -898,8 +931,8 @@ export default function Corrections() {
       {!mathpixOk && (
         <Alert color="red" variant="light" icon={<AlertTriangle size={18} />}
           title="Clé Mathpix requise pour corriger">
-          La correction lit l'écriture manuscrite des élèves via Mathpix. Tant
-          qu'aucune clé n'est configurée, le dépôt de scan est bloqué et aucune
+          La correction lit l’écriture manuscrite des élèves via Mathpix. Tant
+          qu’aucune clé n’est configurée, le dépôt de scan est bloqué et aucune
           copie ne peut être corrigée. Ajoutez la clé dans{' '}
           <b>Paramètres → API</b>, puis revenez déposer vos scans.
         </Alert>
@@ -919,7 +952,7 @@ export default function Corrections() {
               </Text>
             </div>
           </Group>
-          <Tooltip label="Configurez d'abord la clé Mathpix (Paramètres → API)" disabled={mathpixOk}>
+          <Tooltip label="Configurez d’abord la clé Mathpix (Paramètres → API)" disabled={mathpixOk}>
             <FileButton onChange={uploadSandbox} multiple disabled={!mathpixOk}
               accept="application/pdf,image/jpeg,image/png,image/heic,image/heif">
               {(props) => (
@@ -992,9 +1025,9 @@ export default function Corrections() {
         <Card withBorder padding="xl">
           <Stack align="center" gap="xs">
             <ScanLine size={36} strokeWidth={1.4} opacity={0.5} />
-            <Text fw={600}>Aucun lot de scans {cycle !== 'all' && `en ${cycle}`}</Text>
+            <Text fw={600}>{showArchived ? 'Aucun lot archivé' : 'Aucun lot de scans'} {cycle !== 'all' && `en ${cycle}`}</Text>
             <Text size="sm" c="dimmed" ta="center">
-              Après l'évaluation, scannez les copies et déposez-les dans le bac à
+              Après l’évaluation, scannez les copies et déposez-les dans le bac à
               sable ci-dessus — chaque page est associée au bon sujet par son code.
             </Text>
           </Stack>
@@ -1006,7 +1039,7 @@ export default function Corrections() {
           <Group gap={8} mb="xs">
             <Text fw={700}>{g.cls}</Text>
             <Badge size="sm" variant="light">{g.grade}</Badge>
-            <Text size="xs" c="dimmed">{g.rows.length} correction(s)</Text>
+            <Text size="xs" c="dimmed">{count(g.rows.length, 'correction(s)')}</Text>
           </Group>
           <Stack gap="xs">
             {g.rows.map((b) => {
@@ -1156,7 +1189,7 @@ export default function Corrections() {
                 <Card withBorder padding="sm">
                   <Group justify="space-between" gap="xs" mb="xs">
                     <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-                      Réponse de l'élève + correction attendue
+                      Réponse de l’élève + correction attendue
                     </Text>
                     {curItem.ocr_confidence != null && !curItem.construction && (
                       <Badge size="xs" variant="light"
@@ -1177,7 +1210,7 @@ export default function Corrections() {
                           : 'rouge = liaisons attendues'}
                       </Text>
                     </Group>
-                    <Text size="xs" c="dimmed">noir / bleu = réponse de l'élève</Text>
+                    <Text size="xs" c="dimmed">noir / bleu = réponse de l’élève</Text>
                   </Group>
                   {curItem.construction?.status && (
                     <ConstructionReading reading={curItem.construction} reason={curItem.reason_code} />
@@ -1193,7 +1226,7 @@ export default function Corrections() {
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                 <Card withBorder padding="sm">
                   <Text size="xs" c="dimmed" fw={600} tt="uppercase" mb={4}>
-                    Réponse de l'élève{cur.mode === 'cells' && curCell?.label ? <> — <Text span inherit tt="none"><MathText text={curCell.label} /></Text></> : null}
+                    Réponse de l’élève{cur.mode === 'cells' && curCell?.label ? <> — <Text span inherit tt="none"><MathText text={curCell.label} /></Text></> : null}
                   </Text>
                   <ScanImage responseId={cur.respId}
                     cellIndex={cur.mode === 'cells' ? cur.cellIndex : null} />
@@ -1202,7 +1235,7 @@ export default function Corrections() {
                   )}
                   {curItem.flagged && curItem.reason_code === 'llm_queued' && (
                     <Text size="xs" c="var(--mp-text-orange-strong)" mt={6} fw={600}>
-                      Correction en attente de la commande vague : notez-la vous-même, ou attendez la prochaine vague.
+                      Correction par l’IA en attente : notez-la vous-même, ou laissez l’IA la corriger.
                     </Text>
                   )}
                   {curItem.flagged && curItem.reason_code === 'llm_low_confidence' && (
@@ -1217,7 +1250,7 @@ export default function Corrections() {
                   {curItem.flagged && !curItem.reason_code.startsWith('llm_')
                     && (curItem.llm_notes ?? []).length > 0 && (
                     <Text size="xs" c="var(--mp-text-orange-strong)" mt={6} fw={600}>
-                      Cette revue n'est pas déclenchée par la confiance LLM,
+                      Cette revue n’est pas déclenchée par la confiance LLM,
                       mais par le contrôle « {curItem.reason_code} ».
                     </Text>
                   )}
@@ -1310,8 +1343,11 @@ export default function Corrections() {
                   })()}
                   <Text size="xs" c="dimmed">
                     Chaque liaison vaut la même part du barème :{' '}
-                    {fmtPts(curItem.bareme_points / Math.max(1,
-                      ((curItem.expected as { pairs?: number[][] })?.pairs || []).length))} point(s).
+                    {(() => {
+                      const share = curItem.bareme_points / Math.max(1,
+                        ((curItem.expected as { pairs?: number[][] })?.pairs || []).length)
+                      return `${fmtPts(share)} ${plural(share, 'point(s)')}`
+                    })()}.
                   </Text>
                   <Button w="fit-content" variant={curItem.cancelled ? 'filled' : 'subtle'}
                     color="gray" aria-pressed={curItem.cancelled}
@@ -1380,7 +1416,7 @@ export default function Corrections() {
                 ? 'Aucune réponse à vérifier'
                 : remaining === 0
                   ? '✓ Toutes les réponses signalées ont été vérifiées'
-                  : `${remaining} réponse(s) signalée(s) encore à vérifier`}
+                  : `${count(remaining, 'réponse(s) signalée(s)')} encore à vérifier`}
             </Text>
             <Group gap="xs">
               <Button size="xs" variant="default" onClick={closeCorrection}>Fermer</Button>

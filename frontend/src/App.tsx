@@ -11,33 +11,36 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, getToken, setToken, zoneOf } from './api'
 import { APP_VERSION } from './version'
-import Competencies from './pages/Competencies'
 import Corrections from './pages/Corrections'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
-import SettingsPage from './pages/Settings'
 import Setup from './pages/Setup'
-import Students from './pages/Students'
-import Bank from './pages/Bank'
-import Exercices from './pages/Exercices'
 import Subjects from './pages/Subjects'
-import Grades from './pages/Grades'
-import Establishments from './pages/Establishments'
-import Atelier from './pages/Atelier'
-import OcrReport from './pages/OcrReport'
-import ForgeAdmin from './pages/ForgeAdmin'
-import AtelierPrinters from './pages/AtelierPrinters'
-import CalibrationPanel from './components/CalibrationPanel'
-import UsersAdmin from './pages/UsersAdmin'
 import Register from './pages/Register'
 import HeaderFilters from './components/HeaderFilters'
 import ScanProblemsModal from './components/ScanProblemsModal'
 import { useAppState, type Teaching } from './state/AppState'
+import { count } from './utils/plural'
 
 // Messagerie et agenda commerciaux (édition centre, admin) : service local du dépôt entreprise,
 // relayé par Vite sous /kn. Chargés à la demande pour ne pas alourdir l'application des profs.
+// onglets moins fréquentés que Tableau de bord, Sujets et Corrections : à la demande
+const Bank = lazy(() => import('./pages/Bank'))
+const Students = lazy(() => import('./pages/Students'))
+const Grades = lazy(() => import('./pages/Grades'))
+const Competencies = lazy(() => import('./pages/Competencies'))
+const SettingsPage = lazy(() => import('./pages/Settings'))
 const KnMessages = lazy(() => import('./pages/kn/Messages'))
 const KnAgenda = lazy(() => import('./pages/kn/Agenda'))
+// Pages réservées à l'admin et à l'Atelier : hors du paquet chargé par chaque professeur.
+const Exercices = lazy(() => import('./pages/Exercices'))
+const Establishments = lazy(() => import('./pages/Establishments'))
+const Atelier = lazy(() => import('./pages/Atelier'))
+const OcrReport = lazy(() => import('./pages/OcrReport'))
+const ForgeAdmin = lazy(() => import('./pages/ForgeAdmin'))
+const AtelierPrinters = lazy(() => import('./pages/AtelierPrinters'))
+const UsersAdmin = lazy(() => import('./pages/UsersAdmin'))
+const CalibrationPanel = lazy(() => import('./components/CalibrationPanel'))
 
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; centre?: boolean }
 
@@ -61,7 +64,7 @@ const NAV_ADMIN: NavItem[] = [
   { to: '/admin/agenda', label: 'Agenda', icon: CalendarDays, centre: true },
   { to: '/admin/etablissements', label: 'Établissements', icon: Building2, centre: true },
   { to: '/admin/utilisateurs', label: 'Utilisateurs', icon: UserCog },
-  { to: '/exercices', label: 'Exercices', icon: BookOpenCheck },
+  { to: '/admin/exercices', label: 'Exercices', icon: BookOpenCheck },
   { to: '/admin/lecture-ocr', label: 'Lecture OCR', icon: ScanText },
   { to: '/admin/forge', label: 'Forge', icon: Hammer },
   { to: '/admin/parametres', label: 'Paramètres admin', icon: SlidersHorizontal },
@@ -170,7 +173,7 @@ export default function App() {
                 <Menu.Target>
                   <Badge variant="light" color="orange" style={{ cursor: 'pointer' }}
                     leftSection={<Loader size={11} color="orange" />}>
-                    {activeJobs.length} sujet(s) en cours
+                    {count(activeJobs.length, 'sujet(s)')} en cours
                   </Badge>
                 </Menu.Target>
                 <Menu.Dropdown>
@@ -218,7 +221,8 @@ export default function App() {
         </Box>
       </AppShell.Navbar>
 
-      <AppShell.Main>
+      <AppShell.Main bg="var(--mp-app-bg)">
+        <Suspense fallback={<Loader m="xl" />}>
         <Routes>
           {/* onglets utilisateur */}
           {hasUserTabs && <>
@@ -248,7 +252,7 @@ export default function App() {
             {centre && <Route path="/admin/etablissements" element={<Establishments mode="admin" />} />}
             {centre && <Route path="/admin/eleves" element={<Students />} />}
             <Route path="/admin/utilisateurs" element={<UsersAdmin centre={centre} />} />
-            <Route path="/exercices" element={<Exercices />} />
+            <Route path="/admin/exercices" element={<Exercices />} />
             <Route path="/admin/lecture-ocr" element={<OcrReport />} />
             <Route path="/admin/forge" element={<ForgeAdmin />} />
             <Route path="/admin/parametres" element={<SettingsPage scope="admin" />} />
@@ -257,8 +261,10 @@ export default function App() {
           {/* anciens liens */}
           <Route path="/etablissements" element={<Navigate to={hasAtelier ? '/atelier' : '/'} replace />} />
           <Route path="/utilisateurs" element={<Navigate to="/admin/utilisateurs" replace />} />
+          <Route path="/exercices" element={<Navigate to="/admin/exercices" replace />} />
           <Route path="*" element={<Navigate to={hasUserTabs ? '/' : '/atelier'} replace />} />
         </Routes>
+        </Suspense>
       </AppShell.Main>
     </AppShell>
   )

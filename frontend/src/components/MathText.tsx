@@ -7,10 +7,28 @@
 // HTML les replie en espaces et l'aperçu de la banque montrerait un énoncé d'un
 // seul tenant là où la copie imprimée, elle, est bien mise en lignes.
 import { Box } from '@mantine/core'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { splitBold } from '../utils/richblocks'
+
+// KaTeX (~280 Ko) hors du paquet principal : chargé dès que ce module s'évalue, en
+// parallèle du premier rendu. Le temps qu'il arrive, une formule s'affiche en LaTeX
+// brut, puis se redessine (audit du 04/12, décision 19).
+type Katex = typeof import('katex').default
+let katexModule: Katex | null = null
+const katexReady: Promise<Katex> = Promise.all([
+  import('katex'), import('katex/dist/katex.min.css'),
+]).then(([m]) => (katexModule = m.default))
+
+function useKatex(): Katex | null {
+  const [katex, setKatex] = useState<Katex | null>(katexModule)
+  useEffect(() => {
+    if (katex) return
+    let alive = true
+    katexReady.then((k) => { if (alive) setKatex(() => k) }).catch(() => {})
+    return () => { alive = false }
+  }, [katex])
+  return katex
+}
 
 /** Découpe les syntaxes usuelles de notre banque et de Mathpix : `$...$`,
  * `$$...$$`, `\(...\)` et `\[...\]`. */
@@ -133,6 +151,8 @@ function TextSpan({ content }: { content: string }) {
  * demandé (jamais coupée au milieu, sauf si vraiment impossible de faire
  * autrement). */
 function MathSpan({ latex }: { latex: string }) {
+  const katex = useKatex()
+  if (!katex) return <span style={{ whiteSpace: 'nowrap', opacity: 0.6 }}>{latex}</span>
   try {
     const html = katex.renderToString(latex, { throwOnError: false })
     return <span style={{ whiteSpace: 'nowrap' }} dangerouslySetInnerHTML={{ __html: html }} />

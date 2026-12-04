@@ -386,3 +386,133 @@ def test_plan_is_trimmed_to_its_pages_fill_cards_first(db):
     assert planner._fits(kept, 1) and warnings
     assert "Carte 3" not in {it["role_label"] for it in kept}          # le comblement part d'abord
     assert kept[-1].get("situation")                                  # la situation reste
+
+
+# ------------------------------------------------------------------ correctifs du 2026-12-04
+def test_points_never_loop_when_the_base_is_too_small():
+    """Douze cartes sur 5 : chacune garde au moins 0,5 point, et le calcul s'arrête."""
+    items = [{"seconds": 60} for _ in range(12)]
+    planner._points(items, 5, gabarit_points=False)
+    assert all(it["points"] >= 0.5 for it in items)
+    items = [{"seconds": 60 + 30 * i} for i in range(5)]
+    planner._points(items, 20, gabarit_points=False)
+    assert sum(it["points"] for it in items) == 20
+
+
+def test_a_small_slot_never_receives_a_situation(db):
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    for row in rows:
+        row.status = "retired"
+    situation = GeneratedExercise(competency_id=comps[0].id, difficulty_level=1, statement="Situation",
+                                  response_type="composite", kind="probleme", source="forge", status="active",
+                                  expected_json={"parts": [{"response_type": "short_text"}]}, grading_json={})
+    db.add(situation)
+    db.commit()
+    bank_ = planner.load_bank(db, [comps[0].id], user_id=None, class_ids=[], guides=False)
+    assert planner.pick(bank_, comps=[comps[0].id], mode=None, modes=["cv", "ocr1"], level=1,
+                        situation=False) is None
+    assert planner.pick(bank_, comps=[comps[0].id], mode=None, modes=["cv", "ocr1"], level=1,
+                        situation=True).id == situation.id
+
+
+def _written_sujet(db, teacher, cls, comps, rows):
+    sujet = Sujet(kind="varie", class_ids_json=[cls.id], competency_ids_json=[c.id for c in comps],
+                  settings_json=catalog.defaults("varie"), created_by=teacher.id, program_id="ci",
+                  grade_level="3e", subject_id="math", status="ready",
+                  plan_json=[{"key": "commun", "label": "Sujet commun", "levels": [1, 10], "items": [
+                      {"n": 1, "role": "renforcement", "role_label": "Renforcement", "competency_ids": [comps[0].id],
+                       "codes": ["E1.0"], "response_type": "short_text", "level": 2, "size": "M", "source": "bank",
+                       "exercise_id": rows[1].id, "height_pt": 165, "seconds": 240, "situation": False}]}])
+    db.add(sujet)
+    db.commit()
+    return sujet
+
+
+def test_a_failed_rewrite_gives_the_card_back(db, monkeypatch):
+    """« Demander à l'IA » qui plante : la carte de la banque revient, avec son id et sa source."""
+    from app.services.sujets import writer
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    sujet = _written_sujet(db, teacher, cls, comps, rows)
+    monkeypatch.setattr(worker, "SessionLocal", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+
+    def boom(*a, **kw):
+        raise writer.WriterError("forge introuvable")
+    monkeypatch.setattr(writer, "write_pass", boom)
+    worker.rewrite(sujet.id, 0, 1, "plus court")
+    db.refresh(sujet)
+    item = sujet.plan_json[0]["items"][0]
+    assert sujet.status == "ready"
+    assert item["exercise_id"] == rows[1].id and item["source"] == "bank"
+    assert item["status"] == "written" and "forge introuvable" in item["rewrite_failed"]
+
+
+def test_restart_during_a_rewrite_restores_the_card(db):
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    sujet = _written_sujet(db, teacher, cls, comps, rows)
+    plan = [dict(v, items=[dict(it) for it in v["items"]]) for v in sujet.plan_json]
+    plan[0]["items"][0].update(status="rewriting", source="adapt", source_before="bank",
+                               exercise_id_before=rows[1].id, exercise_id=None)
+    sujet.plan_json = plan
+    sujet.status = "writing"
+    db.commit()
+    worker.resume(db)
+    db.refresh(sujet)
+    item = sujet.plan_json[0]["items"][0]
+    assert sujet.status == "ready" and item["exercise_id"] == rows[1].id and item["source"] == "bank"
+
+
+def test_fill_is_planned_once_even_after_a_restart(db):
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    for row in rows:
+        row.status = "retired"          # banque vide : le comblement passe par de petites cartes à écrire
+    sujet = Sujet(kind="varie", class_ids_json=[cls.id], competency_ids_json=[c.id for c in comps],
+                  settings_json=catalog.defaults("varie"), created_by=teacher.id, program_id="ci",
+                  grade_level="3e", status="writing",
+                  plan_json=[{"key": "commun", "label": "Sujet commun", "levels": [1, 10], "items": []}])
+    db.add(sujet)
+    db.commit()
+    first = worker._fill_entries(db, sujet)
+    count = len(sujet.plan_json[0]["items"])
+    again = worker._fill_entries(db, sujet)
+    assert first and [e["slot"] for e in again] == [e["slot"] for e in first]
+    assert len(sujet.plan_json[0]["items"]) == count
+
+
+def test_validation_without_a_teaching_publishes_nothing(client, db):
+    c, user = client
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    user["u"] = teacher
+    sujet = _written_sujet(db, teacher, cls, comps, rows)
+    db.query(ClassTeaching).delete()
+    db.commit()
+    r = c.post(f"/api/sujets/{sujet.id}/validate", json={})
+    assert r.status_code == 422 and "aucun enseignement" in r.text
+    db.refresh(sujet)
+    assert sujet.status == "ready" and sujet.published_at is None
+
+
+def test_passation_dates_are_kept(client, db):
+    c, user = client
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    user["u"] = teacher
+    sujet = _written_sujet(db, teacher, cls, comps, rows)
+    r = c.post(f"/api/sujets/{sujet.id}/validate", json={"dates": {cls.id: "2026-12-10"}})
+    assert r.status_code == 200, r.text
+    a = db.query(Assessment).filter(Assessment.sujet_id == sujet.id).one()
+    assert a.scheduled_at is not None and a.scheduled_at.day == 10
+
+
+def test_a_failed_subject_can_be_relaunched(client, db, monkeypatch):
+    c, user = client
+    teacher, cls, _fw, comps, rows, *_ = _seed(db)
+    user["u"] = teacher
+    sujet = _written_sujet(db, teacher, cls, comps, rows)
+    sujet.status = "failed"
+    sujet.error_message = "forge introuvable"
+    db.commit()
+    monkeypatch.setattr(ia, "available", lambda: ["opus"])
+    r = c.post(f"/api/sujets/{sujet.id}/retry")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "queued" and r.json()["error_message"] is None
+    assert c.post(f"/api/sujets/{sujet.id}/retry").status_code == 409

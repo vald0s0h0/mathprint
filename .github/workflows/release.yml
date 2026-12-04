@@ -48,12 +48,6 @@ jobs:
           echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "time=$(date -u +%Y-%m-%dT%H:%MZ)" >> "$GITHUB_OUTPUT"
 
-      # cf. deploy.yml : les prompts LLM (racine du dépôt) doivent entrer dans
-      # le contexte de build de l'API, sinon l'image ne peut fabriquer aucun
-      # exercice (PromptNotFound au premier appel LLM).
-      - name: Embarquer les prompts dans le contexte de build
-        run: cp -R prompts backend/app/data/prompts
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -68,6 +62,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./backend
+          build-contexts: |
+            forge=./agents/forge
           push: true
           build-args: |
             GIT_SHA=${{ steps.ver.outputs.sha }}

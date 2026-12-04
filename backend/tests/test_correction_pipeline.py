@@ -88,7 +88,7 @@ def test_manual_correction_end_to_end(mock_db, tmp_path, monkeypatch):
     # 2/3 des points via le raccourci -> earned = 2/3 × 1,5 = 1,0
     body = scans_router.ResolveIn(action="set_ratio", ratio=2 / 3)
     for r in reviews:
-        scans_router.resolve_review(r["review_id"], body, db, user)
+        scans_router.resolve_response(r["response_id"], body, db, user)
 
     assert scans_router.list_reviews(batch.id, None, db) == []
 
@@ -127,8 +127,8 @@ def test_unidentified_physical_page_never_shifts_following_correction(
     recognized[1].source_index = 2
     db.add(ScannedPage(batch_id=batch.id, source_index=1, status="blocked"))
     for review in scans_router.list_reviews(batch.id, None, db):
-        scans_router.resolve_review(
-            review["review_id"],
+        scans_router.resolve_response(
+            review["response_id"],
             scans_router.ResolveIn(action="set_ratio", ratio=1.0), db, None)
 
     pipeline.finalize_batch(db, batch)
@@ -845,14 +845,14 @@ def test_concurrent_finalize_is_refused_without_marking_batch_blocked(
     pipeline._FINALIZING.add(batch.id)          # finalisation en cours ailleurs
     try:
         for r in scans_router.list_reviews(batch.id, None, db):
-            scans_router.resolve_review(r["review_id"], body, db, user)
+            scans_router.resolve_response(r["response_id"], body, db, user)
         view = scans_router._batch_view(db, db.get(ScanBatch, batch.id))
         assert view["error"] is None
         with pytest.raises(pipeline.FinalizeInProgress):
             pipeline.finalize_batch(db, batch)
     finally:
         pipeline._FINALIZING.discard(batch.id)
-    scans_router._batch_view(db, db.get(ScanBatch, batch.id))   # lot libre
+    assert pipeline.finalize_reviewed_batches(db) == 1          # lot libre : boucle de fond
     assert db.get(ScanBatch, batch.id).status == "overlay_ready"
 
 

@@ -17,9 +17,11 @@ import ActionsMenu from '../components/ActionsMenu'
 import GenerationLogModal from '../components/GenerationLogModal'
 import PdfPreviewModal from '../components/PdfPreview'
 import PrintButton from '../components/PrintButton'
-import SubjectWizard, { type WizardClass } from './subjects/SubjectWizard'
-import SujetWizard from './sujets/SujetWizard'
+import type { WizardClass } from './subjects/SubjectWizard'
+import { SubjectWizard, SujetWizard } from '../components/lazyModals'
 import { useAppState } from '../state/AppState'
+import { usePolling } from '../utils/usePolling'
+import { count } from '../utils/plural'
 
 type Cls = WizardClass & {
   school_id?: string | null; program_id?: string | null; series_id?: string | null
@@ -87,16 +89,18 @@ export default function Subjects() {
   useEffect(() => {
     api.get<{ enabled: boolean }>('/api/sujets/enabled').then((x) => setNewWizard(x.enabled)).catch(() => {})
   }, [])
-  const refresh = useCallback(() => {
-    api.get<Assessment[]>('/api/assessments').then(setList)
-    api.get<Cls[]>('/api/classes').then(setClasses)
-    api.get<SujetRow[]>('/api/sujets').then(setSujets).catch(() => {})
-  }, [])
-  useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 4000)
-    return () => clearInterval(t)
-  }, [refresh])
+  // Sujets et générations bougent toutes les secondes ; les classes, presque jamais :
+  // elles sont relues à l'ouverture et après chaque action (refresh), pas en boucle.
+  const refreshLive = useCallback(() => Promise.all([
+    api.get<Assessment[]>('/api/assessments').then(setList).catch(() => {}),
+    api.get<SujetRow[]>('/api/sujets').then(setSujets).catch(() => {}),
+  ]), [])
+  const refresh = useCallback(() => Promise.all([
+    refreshLive(),
+    api.get<Cls[]>('/api/classes').then(setClasses).catch(() => {}),
+  ]), [refreshLive])
+  useEffect(() => { void api.get<Cls[]>('/api/classes').then(setClasses).catch(() => {}) }, [])
+  usePolling(refreshLive, 4000)
 
   // ouverture directe depuis le Dashboard (+ Créer un sujet)
   useEffect(() => {
@@ -241,7 +245,7 @@ export default function Subjects() {
           <Group gap={8} mb="xs">
             <Text fw={700}>{g.cls}</Text>
             <Badge size="sm" variant="light">{g.grade}</Badge>
-            <Text size="xs" c="dimmed">{g.rows.length} sujet(s)</Text>
+            <Text size="xs" c="dimmed">{count(g.rows.length, 'sujet(s)')}</Text>
           </Group>
           <Stack gap="xs">
             {g.rows.map((a) => {
@@ -309,7 +313,7 @@ export default function Subjects() {
                           )}
                           {a.status === 'finalized' && (
                             <PrintButton assessmentId={a.id} file="correction_overlay.pdf"
-                              label="Imprimer l'overlay" />
+                              label="Imprimer l’overlay" />
                           )}
                         </>
                       )}

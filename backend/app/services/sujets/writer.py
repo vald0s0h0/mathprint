@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
-from ...models import Competency, IndigoExercise, Sujet
+from ...models import Competency, Sujet
 from . import catalog, ia
 
 logger = logging.getLogger(__name__)
@@ -575,12 +575,47 @@ def write_pass(db: Session, sujet: Sujet, entries: list[dict], *, label: str, re
     return {"written": written, "failed": failed, "run": run.name, "heights": heights}
 
 
-def drafts(db: Session, ids: list[str]) -> dict[str, IndigoExercise]:
-    return {r.id: r for r in db.query(IndigoExercise).filter(IndigoExercise.id.in_(ids)).all()}
-
-
 def cleanup_run(run_name: str) -> None:
     m = modules()
     path = m.forge.data_dir() / "runs" / run_name
     if path.is_dir() and run_name.startswith("sujet-"):
         shutil.rmtree(path, ignore_errors=True)
+
+
+RUN_KEEP_DAYS = 7
+
+
+def prune_runs(db: Session, *, now: datetime | None = None) -> list[str]:
+    """Efface les dossiers `runs/sujet-*` devenus inutiles, gardés RUN_KEEP_DAYS jours pour
+    un diagnostic (audit du 2026-12-04, décision 10) :
+    - sujet publié depuis plus de 7 jours : plus modifiable, ses cartes sont copiées dans
+      la banque (bank.publish) ;
+    - sujet supprimé, dossier de plus de 7 jours.
+    Un sujet prêt mais pas encore publié garde son run : retouches et réécritures relisent
+    les familles qui s'y trouvent (service._family_path)."""
+    from datetime import timedelta, timezone
+    try:
+        root = modules().forge.data_dir() / "runs"
+    except Exception:                                      # forge absente (NAS) : rien à faire
+        return []
+    if not root.is_dir():
+        return []
+    now = now or datetime.now(timezone.utc)
+    limit = now - timedelta(days=RUN_KEEP_DAYS)
+    sujets = {s.id[:8]: s for s in db.query(Sujet).all()}
+    removed = []
+    for path in root.iterdir():
+        if not (path.is_dir() and path.name.startswith("sujet-")):
+            continue
+        sujet = sujets.get(path.name[len("sujet-"):][:8])
+        if sujet is None:
+            old = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < limit
+        else:
+            published = sujet.published_at
+            if published is not None and published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            old = sujet.status == "published" and published is not None and published < limit
+        if old:
+            cleanup_run(path.name)
+            removed.append(path.name)
+    return removed

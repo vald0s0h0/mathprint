@@ -9,7 +9,7 @@ import { BookOpen, Lightbulb } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { parseBlocks, stripBold, type RichBlock } from '../utils/richblocks'
-import { getToken } from '../api'
+import { authBlob } from '../api'
 import MathText from './MathText'
 import { mathPlain } from '../utils/mathPlain'
 
@@ -202,13 +202,11 @@ const cardCache = new Map<string, Promise<Blob>>()
 function cardBlob(key: string, signal: AbortSignal): Promise<Blob> {
   const hit = cardCache.get(key)
   if (hit) { cardCache.delete(key); cardCache.set(key, hit); return hit }
-  const token = getToken()
   // sans signal : la requête mémorisée peut servir une autre carte identique
   // même si ce composant est démonté avant la fin
-  const req = fetch('/api/content/card-preview.png', {
-    method: 'POST', body: key,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+  const req = authBlob('/api/content/card-preview.png', {
+    method: 'POST', body: key, headers: { 'Content-Type': 'application/json' },
+  })
   req.catch(() => { if (cardCache.get(key) === req) cardCache.delete(key) })
   cardCache.set(key, req)
   if (cardCache.size > CARD_CACHE_MAX) cardCache.delete(cardCache.keys().next().value as string)

@@ -76,7 +76,7 @@ export default function AppreciationsModal({ assessmentId, opened, onClose, onCh
       notifications.show({
         color: 'blue',
         message: s.runs_here
-          ? 'Appréciations lancées en arrière-plan : l\'avancement s\'affiche sur la ligne du lot.'
+          ? 'Appréciations lancées en arrière-plan : l’avancement s’affiche sur la ligne du lot.'
           : 'Demande enregistrée : le Mac la prendra dans les cinq minutes.',
       })
       onChanged?.()
@@ -100,19 +100,19 @@ export default function AppreciationsModal({ assessmentId, opened, onClose, onCh
           <Text size="sm" c="dimmed">
             Une fiche pour chaque élève : ce qui est réussi, puis les erreurs du devoir (la même liste
             pour toute la classe, au plus cinq), chacune faite, évitée ou pas observée, avec les numéros
-            d'exercice de sa copie, une phrase courte et la règle à retenir ; enfin le point à travailler.
-            Elle s'imprime au verso de la copie quand la dernière feuille a une face libre (le lot passe
-            alors en recto-verso, et le recto l'annonce), sinon sur une feuille séparée.
+            d’exercice de sa copie, une phrase courte et la règle à retenir ; enfin le point à travailler.
+            Elle s’imprime au verso de la copie quand la dernière feuille a une face libre (le lot passe
+            alors en recto-verso, et le recto l’annonce), sinon sur une feuille séparée.
           </Text>
 
           <Stack gap={6}>
             <Checkbox checked={manuscrit} disabled={s.running}
               onChange={(e) => setManuscrit(e.currentTarget.checked)}
               label="Lettre manuscrite (stylo bille rouge) à la place de la fiche"
-              description="Une lettre en paragraphes, écrite à la main, sans les cartes d'erreurs. Changer ce choix réécrit les appréciations." />
+              description="Une lettre en paragraphes, écrite à la main, sans les cartes d’erreurs. Changer ce choix réécrit les appréciations." />
             <Checkbox checked={compteRendu} disabled={s.running}
               onChange={(e) => setCompteRendu(e.currentTarget.checked)}
-              label="Bilan de l'évaluation pour le professeur"
+              label="Bilan de l’évaluation pour le professeur"
               description="Notes de la classe, les erreurs du devoir avec les élèves concernés et une piste pour la classe, les exercices à reprendre avec leur carte." />
           </Stack>
 
@@ -143,13 +143,13 @@ export default function AppreciationsModal({ assessmentId, opened, onClose, onCh
           )}
           {s.feuilles_seules && (
             <Alert color="orange" variant="light">
-              L'overlay est déjà imprimé en recto seul : les appréciations sortent sur des feuilles séparées.
+              L’overlay est déjà imprimé en recto seul : les appréciations sortent sur des feuilles séparées.
             </Alert>
           )}
           {!s.running && !!s.rendu?.police && (
             <Alert color="orange" variant="light">
-              {s.rendu.police} page{s.rendu.police > 1 ? 's' : ''} en police imprimée rouge : l'écriture
-              manuscrite n'a pas répondu.
+              {s.rendu.police} page{s.rendu.police > 1 ? 's' : ''} en police imprimée rouge : l’écriture
+              manuscrite n’a pas répondu.
               {s.runs_here && (
                 <Button size="xs" variant="light" color="orange" ml="sm" loading={busy}
                   onClick={() => start(false, true)}>Réécrire à la main</Button>
@@ -159,12 +159,12 @@ export default function AppreciationsModal({ assessmentId, opened, onClose, onCh
 
           {s.bilan && (
             <Paper withBorder p="md" radius="md">
-              <Text fw={600} size="sm" mb="xs">Bilan de l'évaluation</Text>
+              <Text fw={600} size="sm" mb="xs">Bilan de l’évaluation</Text>
               <Stack gap={6} mah={320} style={{ overflowY: 'auto' }}>
                 {s.bilan.map((p, i) => {
                   const m = FORMULA.exec(p)
                   const card = /^\[\[carte (e\d+)\]\]$/.exec(p)
-                  if (card) return <Text key={i} size="xs" c="dimmed" fs="italic">Carte de l'exercice {card[1].slice(1)}</Text>
+                  if (card) return <Text key={i} size="xs" c="dimmed" fs="italic">Carte de l’exercice {card[1].slice(1)}</Text>
                   if (p.startsWith('## ')) return <Text key={i} size="sm" fw={700} mt={4}>{p.slice(3)}</Text>
                   return <Text key={i} size="sm" ta={m ? 'center' : undefined} ff={m ? 'monospace' : undefined}>{m ? m[1] : p}</Text>
                 })}

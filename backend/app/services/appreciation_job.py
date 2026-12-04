@@ -9,9 +9,10 @@ corrigé. La demande marque chaque copie finalisée (`detail_pending`) et le dev
   puis fait écrire chaque page par l'API manuscrite (services.handwritten.ecrire),
   et rend enfin les PDF d'appréciations (versos, feuilles séparées, bilan), sans
   toucher à l'overlay ;
-- sur le NAS (édition « autonome »), la demande attend la relève automatique du Mac
-  (`vague apprecier --nas`, agent launchd com.kironina.appreciations, toutes les
-  cinq minutes), qui rédige et écrit sur le Mac puis envoie les pages au NAS.
+- sur le NAS (édition « autonome », MATHPRINT_VAGUE_LOCALE) : même fil de fond, avec
+  codex (settings.appreciation_engine, Terra) ; pas d'API manuscrite, la fiche et la
+  lettre sont imprimées en police (MATHPRINT_HANDWRITING_ENGINE=police). Sans
+  MATHPRINT_VAGUE_LOCALE, la demande attend la relève du Mac (`vague apprecier --nas`).
 
 Un seul devoir rédigé à la fois : la fenêtre d'usage du moteur est partagée.
 """
@@ -36,8 +37,9 @@ _STATE: dict[str, dict] = {}      # devoir → {"running", "message", "at"}
 
 
 def runs_here() -> bool:
-    """Le moteur Haiku CLI tourne-t-il sur cette instance ?"""
-    return settings.edition == "centre"
+    """Le moteur du rédacteur tourne-t-il sur cette instance ? Le Mac (centre) avec
+    claude ; le NAS avec codex depuis le 04/12 (MATHPRINT_VAGUE_LOCALE)."""
+    return settings.edition == "centre" or bool(settings.vague_locale)
 
 
 # Par défaut : la fiche imprimée (services.fiche) ; l'écriture manuscrite garde la lettre.
@@ -226,19 +228,21 @@ def _work(assessment_id: str, write_only: bool = False) -> None:
         if message:
             _say(assessment_id, message)
 
+    # la synthèse aussi passe par le moteur des appréciations (le NAS n'a pas claude)
+    moteur = settings.appreciation_engine or "haiku"
     db = SessionLocal()
     try:
         if write_only:
             bilan, message = vague.Bilan(), "Pages réécrites à la main"
         else:
             _say(assessment_id, "Rédaction en cours")
-            bilan = vague.apprecier(db, devoir=assessment_id, log=log)
+            bilan = vague.apprecier(db, moteur=moteur, devoir=assessment_id, log=log)
             # un texte refusé (trop long, caractère) reste en attente : redemandé deux fois
             for _ in range(2):
                 if not bilan.refusees or bilan.arret:
                     break
                 bilan.refusees = 0
-                vague.apprecier(db, devoir=assessment_id, log=log, bilan=bilan)
+                vague.apprecier(db, moteur=moteur, devoir=assessment_id, log=log, bilan=bilan)
             message = bilan.texte().replace("\n", " · ")
         assessment = db.get(Assessment, assessment_id)
         if assessment is not None and not bilan.arret:

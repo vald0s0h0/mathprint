@@ -8,6 +8,7 @@ import { AlertTriangle, ChevronDown, ChevronUp, Copy } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import MathText from './MathText'
+import { count } from '../utils/plural'
 
 type Exhaustion = {
   severity: 'rouge' | 'orange'; programme: string; cycle: string; target: string; label: string
@@ -40,10 +41,10 @@ export default function BankHealthPanel() {
         <Group gap={8}>
           <AlertTriangle size={16} color={urgent ? 'var(--mantine-color-red-6)' : 'var(--mantine-color-orange-6)'} />
           <Text size="sm" fw={600}>
-            {health.exhaustion.length} alerte(s) de stock
-            {health.field.length > 0 && ` · ${health.field.length} exercice(s) à regarder`}
+            {count(health.exhaustion.length, 'alerte(s)')} de stock
+            {health.field.length > 0 && ` · ${count(health.field.length, 'exercice(s)')} à regarder`}
           </Text>
-          {urgent > 0 && <Badge size="xs" color="red">{urgent} épuisée(s)</Badge>}
+          {urgent > 0 && <Badge size="xs" color="red">{count(urgent, 'épuisée(s)')}</Badge>}
         </Group>
         <Button size="compact-xs" variant="subtle" onClick={() => setOpen((v) => !v)}
           rightSection={open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}>
@@ -90,7 +91,7 @@ export default function BankHealthPanel() {
         )}
         {health.field.length > 0 && (
           <Box mt="sm">
-            <Text size="xs" fw={600} mb={4}>Retour du terrain : à vérifier, rien n'est modifié automatiquement</Text>
+            <Text size="xs" fw={600} mb={4}>Retour du terrain : à vérifier, rien n’est modifié automatiquement</Text>
             {health.field.map((item) => (
               <Paper key={item.exercise_id} withBorder p={8} radius="sm" mb={6}>
                 <Group gap={6} mb={4}>

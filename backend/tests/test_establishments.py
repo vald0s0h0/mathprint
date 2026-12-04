@@ -99,8 +99,7 @@ def test_corrector_bank_immutable_and_program_separation(env):
         comp = Competency(framework_id=fw.id, code='A', label='Calcul')
         db.add(comp); db.commit(); comp_id = comp.id
     assert client.patch(f'/api/assessments/{aid}', headers=th, json={'competency_ids':[comp_id]}).status_code == 422
-    assert client.post('/api/content/exercises/generate', headers=tokens['corrector'], json={'competency_id':comp_id}).status_code == 403
-    assert client.post('/api/assessments/exercises/ai-prepare', headers=tokens['corrector'], json={'competency_id':comp_id}).status_code == 403
+    assert client.post('/api/content/bank/purge', headers=tokens['corrector']).status_code == 403
     # Suspension stoppe la production, sans supprimer les résultats.
     school = next(s for s in client.get('/api/operations/schools', headers=tokens['corrector']).json() if s['id'] == sid)
     school['service_active'] = False
@@ -246,25 +245,6 @@ def test_reverse_duplex_keeps_front_back_together():
     assert [int(p.mediabox.width) for p in pages] == [105,105,103,104,101,102]
     single=PdfReader(BytesIO(_reverse_pdf_pages(buf.getvalue()))).pages
     assert [int(p.mediabox.width) for p in single] == [105,104,103,102,101]
-
-
-def test_competency_printout_separates_common_and_complements(env):
-    from pypdf import PdfReader
-    client,factory,tokens,year=env
-    with factory() as db:
-        fw=db.query(CompetencyFramework).filter_by(path_id='ci-C',grade_level='tle').first()
-        fid=fw.id
-    path=f'/api/competencies/frameworks/{fid}/pdf'
-    assert client.get(path,headers=tokens['corrector']).status_code == 422
-    with factory() as db:
-        db.add_all([Competency(framework_id=fid,code='A1',label='Calcul commun',section='common',order_index=2),
-                    Competency(framework_id=fid,code='C1',label='Calcul complémentaire',section='complement',order_index=1)])
-        db.commit()
-    res=client.get(path,headers=tokens['corrector'])
-    assert res.status_code == 200 and res.headers['content-type'] == 'application/pdf'
-    text='\n'.join(p.extract_text() for p in PdfReader(BytesIO(res.content)).pages)
-    assert 'Terminale' in text and 'Programme ivoirien' in text
-    assert text.index('Calcul commun') < text.index('Compléments') < text.index('Calcul complémentaire')
 
 
 def test_collection_counts_age_boundary_and_recovery(env, monkeypatch):

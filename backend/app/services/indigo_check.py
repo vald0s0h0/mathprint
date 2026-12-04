@@ -544,3 +544,193 @@ def verify(variant: dict, *, has_figure: bool, part: bool = False) -> list[str]:
     if problems:
         return problems
     return check_math(variant)
+
+
+# ------------------------------------------------- aides d'Astra (ex-indigo_multipass)
+# Déplacées ici le 04/12 avec le retrait de l'ancienne extraction « dans l'app » :
+# Astra (agents/astra) normalise et vérifie ses variantes avec elles.
+
+COMPOSITE = "composite"
+_SPACES_RE = re.compile(r"\s+")
+
+
+def _plain(text: str) -> str:
+    """Texte où l'on peut CHERCHER : LaTeX aplati, minuscules, espaces normalisés.
+
+    Volontairement sans `normalize` — cf. `_flat` : coller tous les mots ensemble
+    ferait échouer toute recherche à la frontière de mot, donc le contrôle de
+    fuite ci-dessous (bug trouvé à l'écriture des tests : « le PGCD vaut 275 »
+    devenait « lepgcdvaut275 », et « 275 » n'y était plus un mot)."""
+    return _SPACES_RE.sub(" ", mathrender.strip_math(str(text or ""))).strip().lower()
+
+
+def _parts(variant: dict) -> list[dict]:
+    """Les QUESTIONS d'une variante : les sous-questions d'un composite, ou la
+    variante elle-même si elle n'en a qu'une.
+
+    Un seul chemin pour tout ce qui se juge question par question — la
+    vérification, la vue du solveur, les désaccords, le barème. Sans lui, chaque
+    contrôle porterait sa propre branche « et si c'est un composite », et l'une
+    d'elles finirait par manquer."""
+    if variant.get("response_type") == COMPOSITE:
+        return [p for p in (variant.get("questions") or []) if isinstance(p, dict)]
+    return [variant]
+
+
+def _as_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_leaf(part: dict) -> dict:
+    """Forme canonique d'UNE question : la variante simple, ou une sous-question.
+
+    Le `response_type` est RECOPIÉ tel quel, pas corrigé : un format hors des
+    trois autorisés doit être REFUSÉ avec son nom (lint le dit en
+    clair), pas silencieusement transformé en un format que le modèle n'a pas
+    voulu — la réponse attendue ne suivrait pas."""
+    out = dict(part or {})
+    out["response_type"] = str(out.get("response_type") or "").strip()
+    out["statement"] = statement_mod.repair_latex_control_chars(
+        str(out.get("statement") or "").strip())
+    if out["response_type"] == "checkbox_grid":
+        out["cols"] = [str(c).strip() for c in (out.get("cols") or [])]
+        out["rows"] = [{"label": statement_mod.repair_latex_control_chars(
+                            str((r or {}).get("label") or "").strip()),
+                        "correct": _as_int((r or {}).get("correct"))}
+                       for r in (out.get("rows") or []) if isinstance(r, dict)]
+    else:
+        out["choices"] = [str(c).strip() for c in (out.get("choices") or [])]
+        correct = out.get("correct")
+        if isinstance(correct, int):
+            correct = [correct]
+        out["correct"] = [c for c in (correct or []) if isinstance(c, int)]
+    _drop_unusable_check(out)
+    return out
+
+
+def _drop_unusable_check(part: dict) -> None:
+    """Neutralise un métacontrôle illisible, jamais une réponse pédagogique.
+
+    Le solveur indépendant et l'audit recalculent ensuite la question. Rejeter
+    trois bons exercices parce que Flash a écrit ``"6"`` au lieu de
+    ``"Eq(6,7)"`` dans un champ invisible à l'élève est un faux négatif pur.
+    Une vérification lisible mais contradictoire reste, elle, refusée.
+    """
+    check = part.get("check")
+    if not isinstance(check, dict):
+        return
+    kind = str(check.get("kind") or "none")
+    if kind in ("set", "rows"):
+        exprs = check.get("exprs")
+        truths = ([_truth(expr) for expr in exprs]
+                  if isinstance(exprs, list) else [])
+        if (not isinstance(exprs, list)
+                or any(truth is None for truth in truths)):
+            part["check"] = {"kind": "none"}
+        return
+    if kind != "value":
+        return
+    try:
+        want = _eval(check.get("expr"))
+    except (TypeError, ValueError):
+        part["check"] = {"kind": "none"}
+        return
+    if isinstance(want, bool) or want in (True, False):
+        # `Eq(3,3)` sous un `value` : le modèle a écrit une VÉRITÉ là où le
+        # format attend un NOMBRE. Comparé à la valeur de la bonne case, un
+        # booléen ne coïncide jamais, et le reproche accusait la réponse
+        # (« $f(3) = -5$ ne vaut pas Eq(3,3) ») alors qu'elle était juste. La
+        # vérité par proposition existe et s'appelle `set` ; celle-ci n'est
+        # pas une vérification, c'est une faute de frappe de contrat.
+        part["check"] = {"kind": "none"}
+        return
+    if getattr(want, "free_symbols", None):
+        # « count_class_45_50 », « nb_eleves »… : un NOM inventé, pas un calcul.
+        # Rien ne peut lier ce symbole, la comparaison échoue donc TOUJOURS, et
+        # elle accusait la bonne réponse (« "12" ne vaut pas count_class_45_50 »).
+        # C'était le premier motif de refus des pages 86-87 : des exercices justes
+        # renvoyés en génération pour un champ que l'élève ne voit jamais.
+        part["check"] = {"kind": "none"}
+        return
+    choices = part.get("choices") or []
+    idx = _as_int(check.get("choice"))
+    # `check.choice` et `correct` doivent désigner la MÊME case. Quand ils
+    # divergent mais que la case de `correct` porte bien la valeur attendue,
+    # c'est l'INDICE du métacontrôle qui est faux, pas la réponse de l'exercice :
+    # on le recale au lieu de renvoyer la famille en génération (défaut le plus
+    # tenace de Flash sur l'extraction du 03/09, jusqu'à quatre tentatives).
+    declared = [c for c in (part.get("correct") or []) if isinstance(c, int)]
+    if (len(declared) == 1 and declared[0] != idx
+            and 0 <= declared[0] < len(choices)
+            and _equal(
+                _value_of(choices[declared[0]]), want)):
+        check["choice"] = idx = declared[0]
+    if idx is None or not 0 <= idx < len(choices):
+        return
+    got = _value_of(choices[idx])
+    if got is None or (getattr(got, "free_symbols", None)
+                       and not getattr(want, "free_symbols", None)):
+        part["check"] = {"kind": "none"}
+
+
+def _family_key(variant) -> str:
+    """Empreinte d'une variante pour repérer un vrai clone de sa sœur.
+
+    Deux niveaux peuvent légitimement partager le contexte et la question d'une
+    même figure, tout en proposer des cases et pièges différents. On inclut donc
+    le format et les libellés de réponse ; seules deux cartes réellement
+    identiques sont refusées. L'audit reste chargé de la progression de fond.
+    """
+    if not isinstance(variant, dict):
+        return ""
+    fields = [str(variant.get("response_type") or ""),
+              str(variant.get("statement") or "")]
+    for part in _parts(variant):
+        fields.extend((str(part.get("response_type") or ""),
+                       str(part.get("statement") or "")))
+        if part.get("response_type") == "checkbox_grid":
+            fields.extend(str(col) for col in (part.get("cols") or []))
+            fields.extend(str(row.get("label") or "")
+                          for row in (part.get("rows") or []))
+        else:
+            fields.extend(str(choice) for choice in (part.get("choices") or []))
+    return _flat(" | ".join(fields))
+
+
+def _variant_text(variant: dict) -> str:
+    """Tout le texte lu par l'élève : le contexte et les sous-questions."""
+    return "\n".join([str(variant.get("statement") or "")]
+                     + [str(p.get("statement") or "") for p in _parts(variant)])
+
+
+def _figure_notes(variant: dict, *, has_figure: bool) -> list[str]:
+    """Réserves — jamais des refus — sur l'accord entre l'exercice et l'image.
+
+    Les deux cas sont symétriques et aucun n'est fatal, parce qu'aucun ne se
+    règle par un appel LLM de plus : ils se règlent à la relecture, où le
+    professeur voit la page et peut ajouter, retirer ou recadrer une image.
+
+      • une image est attachée et l'énoncé ne s'en sert nulle part — elle
+        s'imprimerait en décor ;
+      • l'énoncé s'appuie sur un visuel qu'aucune image n'accompagne
+        (§ figure_note).
+
+    La cohérence de FOND (le dessin dit-il la même chose que l'énoncé ?) demande
+    de voir le dessin : c'est la passe 5 qui en juge, sur la description de la
+    passe 1."""
+    text = _variant_text(variant)
+    if not has_figure:
+        note = figure_note(text, has_figure=False)
+        return [note] if note else []
+    # le marqueur de placement compte comme un usage : le modèle n'a pas à
+    # l'écrire (le placement est déterministe), mais s'il l'écrit, c'est bien
+    # qu'il veut le dessin là — le lui reprocher serait un faux positif.
+    if (mentions_figure(text)
+            or statement_mod.has_figure_marker(text)):
+        return []
+    return ["la figure du manuel est imprimée à côté de cet exercice, mais "
+            "l'énoncé ne s'en sert jamais : appuie une question dessus, ou "
+            "retire l'image à la relecture"]

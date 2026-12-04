@@ -432,7 +432,7 @@ export default function PrintButton({
             <Button fullWidth size="xs" h="auto" py={6} onClick={() => doPrint('all')} loading={busySide === 'all'} disabled={printDisabled}
               styles={{ label: { whiteSpace: 'normal', textAlign: 'center' } }}>
               {partial ? `Imprimer ${pages!.length} page${pages!.length > 1 ? 's' : ''}`
-                : !isOverlay ? 'Lancer l\'impression'
+                : !isOverlay ? 'Lancer l’impression'
                 : nextEntry ? `Imprimer ${remaining} feuille${remaining > 1 ? 's' : ''} à partir de ${nextEntry.student}`
                   : 'Choisissez d’abord un élève dans la file'}
             </Button>

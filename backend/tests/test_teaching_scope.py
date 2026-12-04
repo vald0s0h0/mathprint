@@ -14,7 +14,7 @@ from app.models import (
     ClassTeaching, Competency, CompetencyFramework, Program, SchoolClass, Subject, TeacherProfile, User,
 )
 from app.routers.auth import me
-from app.routers.indigo import competencies, summary
+from app.routers.indigo import summary
 from app.services.education import GRADES, teaching_scope
 
 
@@ -103,15 +103,12 @@ def test_exercise_catalog_filters_program_and_subject(db, program, subject, expe
     _framework(db, "fr", "pc", "6e", "FR-P")
     _framework(db, "fr", "math", "3e", "AUTRE-CYCLE")
     _framework(db, "fr", "math", "6e", "ARCHIVE", status="archived")
-    listed = competencies("6e", db, program, subject)["competencies"]
-    assert {row["code"] for row in listed} == expected
     assert {row["short_id"] for row in summary("6e", db, program, subject)} == expected
 
 
 def test_exercise_catalog_defaults_to_the_french_math_manual(db):
     _framework(db, "fr", "math", "6e", "FR-M")
     _framework(db, "ci", "math", "6e", "CI-M")
-    assert [row["code"] for row in competencies("6e", db)["competencies"]] == ["FR-M"]
     assert [row["short_id"] for row in summary("6e", db)] == ["FR-M"]
 
 

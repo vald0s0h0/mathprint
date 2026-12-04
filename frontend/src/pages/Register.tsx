@@ -8,7 +8,7 @@ export default function Register() {
   const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [password, setPassword] = useState('')
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const navigate = useNavigate()
   useEffect(() => {
-    if (!token) { setError('Lien d’inscription manquant. Demandez votre lien personnel à Kironina.'); return }
+    if (!token) { setError('Lien d’inscription manquant. Demandez votre lien personnel à l’équipe Kiro & Nina.'); return }
     api.post<{ name: string }>('/api/auth/invitation/check', { token }).then(r => setName(r.name)).catch(e => setError(e.message))
   }, [token])
   async function submit() {
@@ -19,7 +19,7 @@ export default function Register() {
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return <Center mih="100vh"><Card withBorder shadow="sm" radius="lg" p="xl" w={420}><Stack>
-    <Title order={2}>Bienvenue sur Kironina</Title>
+    <Title order={2}>Bienvenue sur Kiro & Nina</Title>
     {name && <Text>{name}, activez votre accès pour retrouver vos classes, vos élèves et vos résultats.</Text>}
     {error && <Alert color="red">{error}</Alert>}
     {name && <><TextInput label="Adresse e-mail" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.currentTarget.value)} />

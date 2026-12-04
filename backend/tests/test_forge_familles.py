@@ -252,18 +252,3 @@ def test_legible_order_garde_des_traits_croises():
     ends = [pos[b] for _a, b in pairs]
     assert any(x > y for x, y in zip(ends, ends[1:]))
 
-
-def test_melange_ancien_garde_la_verite_de_la_carte():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agents" / "forge"))
-    import melange_ancien as m
-    g = {"choices": ["A", "B", "C"], "option_ids": ["a", "b", "c"]}
-    e = {"type": "choice", "correct": [0]}
-    g2, e2 = m.arrange("qcm_single", g, e, ["c", "a", "b"])
-    assert g2["choices"] == ["C", "A", "B"] and e2["correct"] == [1]
-    assert m.cleaned("qcm_single", g, e) == m.cleaned("qcm_single", g2, e2)
-    table = {"cells": [[{"v": 1}, {"v": 2}], [{"v": 3}, {"v": 4}]], "row_labels": ["L1", "L2"], "col_labels": ["C1", "C2"]}
-    t2, te2 = m.arrange("table_fill", table, {"cells": table["cells"]}, [1, 0], "lignes")
-    assert t2["row_labels"] == ["L2", "L1"] and te2["cells"][0] == [{"v": 3}, {"v": 4}]
-    assert m.cleaned("table_fill", table, {"cells": table["cells"]}) == m.cleaned("table_fill", t2, te2)

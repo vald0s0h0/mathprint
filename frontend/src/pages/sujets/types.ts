@@ -43,9 +43,9 @@ export type Sujet = {
 }
 
 export const MODE_INFO: Record<Mode, { label: string; desc: string; color: string; weight: number }> = {
-  cv: { label: 'Computer Vision', desc: 'QCM, grilles, relier · correction immédiate et gratuite', color: 'indigo', weight: 60 },
-  ocr1: { label: 'OCR simple', desc: 'réponse courte, cases à trous, tableau, phrase à trous · écriture lue sur une ligne', color: 'teal', weight: 25 },
-  ocrn: { label: 'OCR multiligne', desc: 'rédaction sur plusieurs lignes · correction par l’IA, revue des cas douteux', color: 'pink', weight: 15 },
+  cv: { label: 'Computer Vision', desc: 'QCM, grilles, relier · corrigé aussitôt', color: 'indigo', weight: 60 },
+  ocr1: { label: 'OCR simple', desc: 'réponse courte, trous, tableau · lue sur une ligne', color: 'teal', weight: 25 },
+  ocrn: { label: 'OCR multiligne', desc: 'rédaction · corrigée par l’IA, cas douteux revus', color: 'pink', weight: 15 },
 }
 export const MODES: Mode[] = ['cv', 'ocr1', 'ocrn']
 
@@ -75,3 +75,15 @@ export function bands(n: number): [number, number][] {
   const tops = Array.from({ length: n }, (_, i) => Math.floor(((i + 1) * 10) / n + 0.5))
   return tops.map((top, i) => [i ? tops[i - 1] + 1 : 1, top] as [number, number])
 }
+
+// Formats lisibles par le professeur (les identifiants techniques restent côté serveur).
+export const FORMAT_LABEL: Record<string, string> = {
+  qcm_single: 'QCM', qcm_multiple: 'QCM à plusieurs réponses', checkbox_grid: 'Grille à cocher',
+  matching: 'Relier', short_text: 'Réponse courte', multi_blank: 'Texte à trous',
+  table_fill: 'Tableau à remplir', multiline_text: 'Rédaction', composite: 'Situation en plusieurs parties',
+}
+export const formatLabel = (t: string) => FORMAT_LABEL[t] ?? t
+
+// Points à la française : 2,5 et non 2.5.
+export const fmtPoints = (p: number | string | undefined | null) =>
+  p == null || p === '' ? '—' : typeof p === 'number' ? String(p).replace('.', ',') : p

@@ -16,7 +16,8 @@ from ..config import settings as app_settings
 from ..db import get_db
 from ..deps import current_user, require_role
 from ..models import (
-    Assessment, ClassTeaching, Competency, GeneratedExercise, SchoolClass, Sujet, SystemSetting, User,
+    Assessment, ClassTeaching, Competency, GeneratedExercise, SchoolClass, Sujet, SystemSetting,
+    TeacherProfile, User,
 )
 from ..services import generation, student_history
 from ..services.education import assessment_students, framework_for
@@ -67,20 +68,28 @@ def _classes(db: Session, ids: list[str]) -> list[SchoolClass]:
     return rows
 
 
-def _subject_of(db: Session, cls: SchoolClass, subject_id: str | None) -> str:
+def _subject_of(db: Session, cls: SchoolClass, subject_id: str | None, user: User | None = None) -> str:
+    """La matière du sujet : celle demandée, sinon celle que CE professeur enseigne dans
+    la classe (décision 76 : pas de choix de matière), sinon la première."""
     teachings = db.query(ClassTeaching).filter_by(class_id=cls.id).all()
     if subject_id and any(t.subject_id == subject_id for t in teachings):
         return subject_id
     if not teachings:
         raise HTTPException(422, f"{cls.name} : aucun enseignement")
+    if user is not None:
+        profile = db.query(TeacherProfile).filter_by(user_id=user.id).first()
+        mine = [t for t in teachings if profile and t.teacher_id == profile.id]
+        if mine:
+            return mine[0].subject_id
     return teachings[0].subject_id
 
 
 @router.get("/classes")
-def class_info(class_ids: str, subject_id: str | None = None, db: Session = Depends(get_db)):
+def class_info(class_ids: str, subject_id: str | None = None, db: Session = Depends(get_db),
+               user: User = Depends(current_user)):
     """Historique, niveaux et élèves des classes choisies, et types de sujet possibles."""
     rows = _classes(db, [c for c in class_ids.split(",") if c])
-    subject = _subject_of(db, rows[0], subject_id)
+    subject = _subject_of(db, rows[0], subject_id, user)
     out = []
     levels = {lvl: 0 for lvl in range(1, 11)}
     for cls in rows:
@@ -161,7 +170,7 @@ def _evaluated_comps(db: Session, class_ids: list[str], framework_id: str) -> li
 
 def _apply_body(db: Session, sujet: Sujet, body: SujetIn, user: User) -> None:
     rows = _classes(db, body.class_ids)
-    subject = _subject_of(db, rows[0], body.subject_id)
+    subject = _subject_of(db, rows[0], body.subject_id, user)
     fw_id = _check_comps(db, rows[0], subject, body.group_id, body.competency_ids)
     comps = list(dict.fromkeys(body.competency_ids))
     if body.kind == "remediation" and not comps:
@@ -453,6 +462,24 @@ def start(sujet_id: str, body: StartIn | None = None, db: Session = Depends(get_
         sujet.status = "ready"
         sujet.progress_json = {"step": "pret", "message": "Sujet composé avec la banque, sans appel à l'IA"}
         db.commit()
+    return _out(db, sujet)
+
+
+@router.post("/{sujet_id}/retry")
+def retry(sujet_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Relance un sujet en échec : il repart de sa dernière étape, le travail fait est gardé."""
+    sujet = _mine(db, sujet_id, user)
+    if sujet.status != "failed":
+        raise HTTPException(409, "Seul un sujet en échec se relance")
+    if not ia.available():
+        raise HTTPException(503, "Aucun moteur d'IA disponible pour le moment")
+    sujet.status = "queued"
+    sujet.error_message = None
+    progress = dict(sujet.progress_json or {})
+    progress.update(step="file", message="Relancé : en file d'attente")
+    sujet.progress_json = progress
+    db.commit()
+    worker.wake()
     return _out(db, sujet)
 
 
