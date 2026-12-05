@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     # Banque des sujets : un fichier par sujet. Si ce dossier est un dépôt git avec un
     # dépôt distant, chaque publication y est commitée puis poussée (décision 22).
     banque_dir: Path | None = None
+    # Dans un dépôt git : tirer la banque toutes les N minutes et semer les sujets publiés
+    # ailleurs (le NAS ou le Mac), au démarrage compris. 0 = jamais (sujets/bank.start_sync).
+    banque_sync_minutes: int = 15
     # Figures TikZ compilées sur cette instance, hors de la réserve livrée avec le code
     # (services.tikzfig). Vide : la réserve elle-même (le Mac). NAS : /data/tikz.
     tikz_dir: Path | None = None

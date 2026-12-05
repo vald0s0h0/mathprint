@@ -29,3 +29,10 @@ def _no_appreciation_resume(monkeypatch):
     jamais pendant un test."""
     from app.services import appreciation_job
     monkeypatch.setattr(appreciation_job, "resume_interrupted", lambda db: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_bank_sync(monkeypatch):
+    """Le démarrage de l'app tire la banque git en fond : jamais la vraie pendant un test."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "banque_sync_minutes", 0)

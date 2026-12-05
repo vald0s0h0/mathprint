@@ -102,6 +102,8 @@ def startup():
     job_worker.start_worker()
     from .services.sujets import worker as sujets_worker
     sujets_worker.start()       # file de l'assistant de création de sujets (IA en ligne de commande)
+    from .services.sujets import bank as sujets_bank
+    sujets_bank.start_sync()    # banque git : tire les sujets publiés ailleurs, repousse la file
     mail_intake.start_worker()
     from .services import ocr_queue
     ocr_queue.start_lease_worker()   # baux OCR expirés : remise en file, 3 essais puis manuel

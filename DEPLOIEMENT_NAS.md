@@ -499,12 +499,17 @@ Au redémarrage de l'API, ce qui attend encore est repris.
 
 ## 13. Banque des sujets dans git (dépôt privé `kironina-banque`)
 
-Les sujets publiés sur le NAS vivent dans `volumes/data/banque/sujets/<id>/` (source de
-vérité, ressemée au démarrage). Ce dossier est un clone du dépôt **privé**
-`vald0s0h0/kironina-banque` : chaque publication y est commitée (« Kiro & Nina »,
-sans nom de professeur ni consigne) puis poussée (`services/sujets/bank.py`). Un échec
-reste dans `.a_pousser.json`, réessayé au démarrage et à chaque publication ; tant
-qu'elle n'est pas vide, `scripts/ship.sh` refuse de déployer.
+Les sujets publiés vivent dans `banque/sujets/<id>/` (source de vérité, ressemée au
+démarrage) : `volumes/data/banque` sur le NAS, `data/banque` sur le Mac (centre). Les
+deux dossiers sont des clones du dépôt **privé** `vald0s0h0/kironina-banque` : chaque
+publication y est commitée (« Kiro & Nina », sans nom de professeur ni consigne) puis
+poussée (`services/sujets/bank.py`). Au démarrage puis toutes les 15 minutes
+(`MATHPRINT_BANQUE_SYNC_MINUTES`, 0 = jamais), chaque instance tire le dépôt, sème les
+sujets publiés par l'autre et repousse sa file `.a_pousser.json` ; tant que celle du NAS
+n'est pas vide, `scripts/ship.sh` refuse de déployer.
+
+Le Mac pousse en HTTPS avec le jeton GitHub du trousseau (le même que pour `mathprint`) :
+`git -C data/banque remote -v` → `https://github.com/vald0s0h0/kironina-banque.git`.
 
 Le NAS n'écrit qu'avec une **clé de déploiement** limitée à ce dépôt : il ne peut pas
 pousser de code dans `mathprint`. La clé vit dans `volumes/data/banque-git/` (hors de

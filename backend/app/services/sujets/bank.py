@@ -6,13 +6,16 @@ démarrage, `seed_all` remet ces exercices en banque après `indigo.seed_publish
 (qui efface puis resème le fichier versionné) : un sujet publié sur le NAS survit donc
 aux redémarrages ET aux nouvelles images. Si le dossier est un dépôt git avec un dépôt
 distant, chaque publication y est commitée puis poussée ; un échec reste dans la file
-« à pousser », réessayée à chaque démarrage et à chaque publication.
+« à pousser », réessayée par `sync` (au démarrage puis toutes les `banque_sync_minutes`)
+et à chaque publication. `sync` tire aussi le dépôt et sème les sujets publiés par
+l'autre instance (le NAS ou le Mac). Un verrou sérialise les commandes git.
 """
 from __future__ import annotations
 
 import json
 import logging
 import subprocess
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -122,6 +125,14 @@ def _parse_dt(value):
 
 
 # ------------------------------------------------------------------ git
+# Une publication (requête) et la synchronisation (fil de fond) ne lancent jamais git
+# en même temps : deux `pull`/`commit` simultanés se disputeraient le verrou de l'index.
+_GIT_LOCK = threading.RLock()
+# Dernier commit dont les sujets ont été semés : une publication tire aussi le dépôt
+# (push_pending), et ce qu'elle a ramené doit être semé à la synchronisation suivante.
+_SEEDED: dict[str, str] = {}
+
+
 def _pending_file() -> Path:
     return banque_dir() / ".a_pousser.json"
 
@@ -134,44 +145,108 @@ def pending() -> list[str]:
 
 
 def _queue_push(sujet_id: str) -> None:
-    items = pending()
-    if sujet_id not in items:
-        items.append(sujet_id)
-    _pending_file().write_text(json.dumps(items), encoding="utf-8")
+    with _GIT_LOCK:
+        items = pending()
+        if sujet_id not in items:
+            items.append(sujet_id)
+        _pending_file().write_text(json.dumps(items), encoding="utf-8")
 
 
-def _git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(banque_dir()), *args], capture_output=True, text=True, timeout=120)
+def _git(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(banque_dir()), *args], capture_output=True, text=True,
+                          timeout=timeout)
 
 
 def git_enabled() -> bool:
     return (banque_dir() / ".git").exists()
 
 
+def _has_remote() -> bool:
+    return bool(_git("remote").stdout.split())
+
+
+def _pull() -> None:
+    """`git pull --rebase` ; un rebase interrompu (conflit) est annulé, jamais laissé à moitié."""
+    proc = _git("pull", "--rebase", "--autostash")
+    if proc.returncode != 0:
+        if (banque_dir() / ".git" / "rebase-merge").exists() or (banque_dir() / ".git" / "rebase-apply").exists():
+            _git("rebase", "--abort")
+        raise RuntimeError(f"pull : {(proc.stderr or proc.stdout)[-300:]}")
+
+
 def push_pending() -> dict:
-    """Commite et pousse les sujets en attente. Sans dépôt git, la file reste vide :
-    le centre publie par son propre commit (décision 22)."""
-    items = pending()
+    """Commite et pousse les sujets en attente. Sans dépôt git, la file reste vide : la
+    banque reste locale à cette instance (DEPLOIEMENT_NAS.md §13 pour la brancher)."""
+    with _GIT_LOCK:
+        items = pending()
+        if not git_enabled():
+            _pending_file().write_text("[]", encoding="utf-8")
+            return {"git": False, "pending": 0}
+        if not items:
+            return {"git": True, "pending": 0}
+        try:
+            remote = _has_remote()
+            if remote:
+                _pull()
+            _git("add", "sujets")
+            if _git("diff", "--cached", "--quiet").returncode != 0:
+                commit = _git("-c", "user.name=Kiro & Nina", "-c", "user.email=banque@kironina.invalid",
+                              "commit", "-m", f"Banque : {len(items)} sujet(s) publié(s) ({settings.edition})")
+                if commit.returncode != 0:
+                    raise RuntimeError(commit.stderr[-300:])
+            if remote:
+                push = _git("push")
+                if push.returncode != 0:
+                    raise RuntimeError(push.stderr[-300:])
+            _pending_file().write_text("[]", encoding="utf-8")
+            return {"git": True, "pending": 0}
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            logger.warning("Banque : poussée git en échec (%s), réessai plus tard", exc)
+            return {"git": True, "pending": len(items), "error": str(exc)[:300]}
+
+
+def sync() -> dict:
+    """Tire le dépôt, sème les sujets arrivés d'ailleurs, puis repousse la file.
+    Sans dépôt git ou sans dépôt distant : rien (la banque reste locale)."""
     if not git_enabled():
-        _pending_file().write_text("[]", encoding="utf-8")
-        return {"git": False, "pending": 0}
-    if not items:
-        return {"git": True, "pending": 0}
-    try:
-        _git("pull", "--rebase", "--autostash")
-        _git("add", "sujets")
-        if _git("diff", "--cached", "--quiet").returncode != 0:
-            commit = _git("-c", "user.name=Kiro & Nina", "-c", "user.email=banque@kironina.invalid",
-                          "commit", "-m", f"Banque : {len(items)} sujet(s) publié(s) ({settings.edition})")
-            if commit.returncode != 0:
-                raise RuntimeError(commit.stderr[-300:])
-        remotes = _git("remote").stdout.split()
-        if remotes:
-            push = _git("push")
-            if push.returncode != 0:
-                raise RuntimeError(push.stderr[-300:])
-        _pending_file().write_text("[]", encoding="utf-8")
-        return {"git": True, "pending": 0}
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        logger.warning("Banque : poussée git en échec (%s), réessai plus tard", exc)
-        return {"git": True, "pending": len(items), "error": str(exc)[:300]}
+        return {"git": False}
+    pulled = 0
+    with _GIT_LOCK:
+        try:
+            if not _has_remote():
+                return {"git": True, "remote": False}
+            _pull()
+            head = _git("rev-parse", "HEAD").stdout.strip()
+            changed = _SEEDED.get(str(banque_dir())) != head
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            logger.warning("Banque : synchronisation git en échec (%s), réessai plus tard", exc)
+            return {"git": True, "error": str(exc)[:300], "pending": len(pending())}
+    if changed:
+        from ...db import SessionLocal
+        db = SessionLocal()
+        try:
+            pulled = seed_all(db)
+        finally:
+            db.close()
+        _SEEDED[str(banque_dir())] = head
+    return {"git": True, "changed": changed, "seeded": pulled, **push_pending()}
+
+
+def start_sync() -> threading.Thread | None:
+    """Fil de fond : `sync` au démarrage puis toutes les `banque_sync_minutes`."""
+    minutes = settings.banque_sync_minutes
+    if minutes <= 0:
+        return None
+
+    def loop():
+        stop = threading.Event()
+        while True:
+            try:
+                sync()
+            except Exception:
+                logger.exception("Banque : synchronisation")
+            stop.wait(minutes * 60)
+
+    thread = threading.Thread(target=loop, name="banque-sync", daemon=True)
+    thread.start()
+    return thread
