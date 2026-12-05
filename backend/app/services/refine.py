@@ -309,7 +309,7 @@ def current_answer(db: Session, resp: StudentResponse, item: CopyItem) -> dict:
         if sel is None:
             sel = resp.selected_choices or []
         n = len((item.grading_json or {}).get("rows") or [])
-        sel = [int(v) if isinstance(v, int) else -1 for v in list(sel)[:n]]
+        sel = [grader.grid_value(v) for v in list(sel)[:n]]     # liste = double coche
         return {"selected_choices": sel + [-1] * (n - len(sel))}
     if kind == "matching":
         pairs = raw.get("pairs")
@@ -378,7 +378,7 @@ def apply_answer(db: Session, resp: StudentResponse, item: CopyItem,
     selected = cells = pairs = None
     if kind == "qcm":
         selected = payload.get("selected_choices")
-        if not isinstance(selected, list):
+        if not isinstance(selected, list) or not all(isinstance(i, int) for i in selected):
             raise RefineError("Cases cochées manquantes")
         selected = sorted({int(i) for i in selected})
         raw["selected"] = selected
@@ -386,7 +386,7 @@ def apply_answer(db: Session, resp: StudentResponse, item: CopyItem,
         selected = payload.get("selected_choices")
         if not isinstance(selected, list):
             raise RefineError("Colonnes cochées manquantes")
-        selected = [int(i) for i in selected]
+        selected = [grader.grid_value(v) for v in selected]
         raw["grid_selected"] = selected
     elif kind == "matching":
         pairs = payload.get("selected_pairs")

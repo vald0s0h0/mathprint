@@ -457,6 +457,26 @@ def cell_marks(grading: dict, cell_texts: list[str] | None,
     return marks
 
 
+def grid_value(value):
+    """Une ligne de grille telle que l'élève l'a cochée : -1 (rien), un indice de
+    colonne, ou une LISTE triée d'au moins deux colonnes (double coche, que le
+    professeur peut saisir dans Affiner). Une double coche n'est jamais juste."""
+    if isinstance(value, (list, tuple)):
+        cols = sorted({int(v) for v in value if isinstance(v, int) and not isinstance(v, bool)})
+        if not cols:
+            return -1
+        return cols[0] if len(cols) == 1 else cols
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return -1
+
+
+def grid_checked(value, col) -> bool:
+    """La colonne `col` est-elle cochée sur une ligne de valeur `value` ?"""
+    v = grid_value(value)
+    return col in v if isinstance(v, list) else (v == col and v >= 0)
+
+
 def grid_rows_ok(grading: dict, selected: list[int] | None) -> list[bool]:
     """Justesse par LIGNE d'une grille cochée (checkbox_grid), pour marquer chaque
     ligne en overlay. `selected[i]` = colonne cochée à la ligne i (-1 = rien).
@@ -464,7 +484,7 @@ def grid_rows_ok(grading: dict, selected: list[int] | None) -> list[bool]:
     faute de sélection — jamais laissée sans signe."""
     rows = grading.get("rows") or []
     sel = selected or []
-    return [(i < len(sel) and sel[i] == r.get("correct")) for i, r in enumerate(rows)]
+    return [(i < len(sel) and grid_value(sel[i]) == r.get("correct")) for i, r in enumerate(rows)]
 
 
 def grade(expected: dict, grading: dict, ocr_text: str, ocr_confidence: float,
@@ -621,7 +641,7 @@ def grade(expected: dict, grading: dict, ocr_text: str, ocr_confidence: float,
             return result
         score = 0.0
         for i, r in enumerate(rows):
-            sel = selected_choices[i] if i < len(selected_choices) else -1
+            sel = grid_value(selected_choices[i]) if i < len(selected_choices) else -1
             if sel == r.get("correct"):
                 score += 1.0
         full = score >= len(rows)

@@ -42,6 +42,9 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, ...]]] = {
     "ocr_crops": [("ink_width_px", "INTEGER", "0"), ("mode", "TEXT", "'shadow'"),
                   ("context_json", "JSON", "NULL")],
     "ocr_decisions": [("batch_id", "TEXT")],
+    # signalement d'une erreur de lecture par le professeur (services.review_log)
+    "review_events": [("reading_error", "BOOLEAN"), ("false_positive", "BOOLEAN"),
+                      ("prior_provider", "TEXT", "NULL"), ("prior_confidence", "FLOAT")],
     "scan_batches": [("overlay_printed", "BOOLEAN"), ("overlay_distributed", "BOOLEAN"),
                      ("refine_rev", "INTEGER", "0"), ("overlay_rev", "INTEGER", "0"),
                      ("overlay_print_json", "JSON"), ("overlay_wave", "INTEGER", "0"),

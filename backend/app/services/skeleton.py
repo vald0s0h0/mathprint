@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Copy, CopyItem, DocumentPage, GradingDecision, OcrAttempt, ResponseZone, StudentResponse
 from . import construction, scoring
+from . import grading as grader
 from .pdfgen import PAGE_H, PAGE_W
 
 _LOCK = threading.Lock()
@@ -209,7 +210,7 @@ def zone_synthesis(db: Session, resp: StudentResponse, item: CopyItem, zone: Res
         if sel is None:
             sel = list(resp.selected_choices or [])
         out["boxes"] = [{**_rect(b), "on": (b.get("row") is not None and b.get("row") < len(sel)
-                                             and sel[b["row"]] == b.get("col"))}
+                                             and grader.grid_checked(sel[b["row"]], b.get("col")))}
                         for b in meta.get("boxes") or []]
     elif rtype == "matching":
         pairs = raw.get("pairs")

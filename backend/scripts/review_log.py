@@ -5,7 +5,7 @@ Chaque correction du professeur (revue avant correction ou Affiner) a laissé un
 squelettes avant/après, event.json). Ce script sert au traitement en lot.
 
 Usage (depuis la racine, base locale) :
-    backend/.venv/bin/python backend/scripts/review_log.py list [--all] [--category ocr]
+    backend/.venv/bin/python backend/scripts/review_log.py list [--all] [--category ocr] [--false-positives]
     backend/.venv/bin/python backend/scripts/review_log.py export > dossier.tar.gz
     backend/.venv/bin/python backend/scripts/review_log.py mark ID [ID…] --note "corrigé par …"
 
@@ -64,13 +64,25 @@ def _query(db, args):
         q = q.filter(ReviewEvent.status == "open")
     if args.category:
         q = q.filter(ReviewEvent.category == args.category)
+    if getattr(args, "reading_errors", False):
+        q = q.filter(ReviewEvent.reading_error.is_(True))
+    if getattr(args, "false_positives", False):
+        q = q.filter(ReviewEvent.false_positive.is_(True))
     return q.order_by(ReviewEvent.created_at).all()
+
+
+def _flag(ev) -> str:
+    """FP = faux positif (lecture fausse mais sûre d'elle), LU = erreur de lecture signalée."""
+    if ev.false_positive:
+        conf = f" {ev.prior_confidence:.2f}" if ev.prior_confidence is not None else ""
+        return f"FP{conf}"
+    return "LU" if ev.reading_error else "--"
 
 
 def cmd_list(db, args):
     rows = _query(db, args)
     for ev in rows:
-        print(f"{ev.id[:8]}  {ev.created_at:%Y-%m-%d %H:%M}  {ev.stage:<14} {ev.category:<11} "
+        print(f"{ev.id[:8]}  {ev.created_at:%Y-%m-%d %H:%M}  {ev.stage:<14} {ev.category:<11} {_flag(ev):<7} "
               f"ex.{ev.sequence} {ev.response_type:<13} {_short(_seen(ev.before_json), 24):<24} -> "
               f"{_short(_seen(ev.after_json), 24):<24} note {_score(ev.before_json)} -> {_score(ev.after_json)}"
               f"  [{ev.status}]")
@@ -89,8 +101,8 @@ def cmd_export(db, args):
     index = []
     lines = ["# Revue humaine : événements à traiter", "",
              f"Exporté le {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC — {len(rows)} événement(s).", "",
-             "| id | date | étape | catégorie | ex. | type | lu avant | après | note avant | après | dossier |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| id | date | étape | catégorie | lecture | ex. | type | lu avant | après | note avant | après | dossier |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for ev in rows:
@@ -108,7 +120,7 @@ def cmd_export(db, args):
                 files.append("event.json")
             index.append({"id": ev.id, "folder": folder, "files": files, "category": ev.category,
                           "stage": ev.stage, "status": ev.status, "created_at": ev.created_at.isoformat()})
-            lines.append(f"| {ev.id[:8]} | {ev.created_at:%Y-%m-%d %H:%M} | {ev.stage} | {ev.category} | "
+            lines.append(f"| {ev.id[:8]} | {ev.created_at:%Y-%m-%d %H:%M} | {ev.stage} | {ev.category} | {_flag(ev)} | "
                          f"{ev.sequence} | {ev.response_type} | `{_short(_seen(ev.before_json), 30)}` | "
                          f"`{_short(_seen(ev.after_json), 30)}` | {_score(ev.before_json)} | "
                          f"{_score(ev.after_json)} | {folder} |")
@@ -142,6 +154,10 @@ def main(argv=None, db=None):
         s = sub.add_parser(name)
         s.add_argument("--all", action="store_true", help="inclure les événements déjà traités")
         s.add_argument("--category", help="ocr | cv_boxes | cv_matching | cv_drawing | grading")
+        s.add_argument("--reading-errors", action="store_true",
+                       help="seulement les erreurs de lecture signalées par le professeur")
+        s.add_argument("--false-positives", action="store_true",
+                       help="seulement les faux positifs (lecture fausse avec une confiance élevée)")
     m = sub.add_parser("mark")
     m.add_argument("ids", nargs="+", help="identifiants (préfixe de 8 caractères suffit)")
     m.add_argument("--note", default="", help="ce qui a été fait")

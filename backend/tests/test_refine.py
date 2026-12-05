@@ -338,3 +338,64 @@ def test_feedback_edit_keeps_score_and_survives_later_points_change(db):
     assert microcorrection.select(item, decision, resp).text == "Vérifie ton calcul."
     scans_router.refine_points(resp.id, scans_router.RefinePointsIn(points=1.5), db, None)
     assert microcorrection.select(item, refine._latest_decision(db, resp.id), resp).text == "Vérifie ton calcul."
+
+
+def test_reading_error_is_reported_and_a_confident_misread_is_a_false_positive(db):
+    from app.models import ReviewEvent
+    a, batch, responses = _seed(db)
+    alice, bruno = responses["Alice A"], responses["Bruno B"]
+    # lecture Mathpix à 0,99 corrigée : erreur de lecture ET faux positif
+    r = scans_router.refine_answer(alice["text"].id,
+                                   scans_router.RefineAnswerIn(text="12"), db, None)
+    assert r["reading_flag"] == {"reading_error": True, "false_positive": True,
+                                 "prior_provider": "mathpix", "prior_confidence": 0.99}
+    # le professeur décoche « erreur de lecture » : rien n'est remonté
+    r = scans_router.refine_answer(bruno["text"].id,
+                                   scans_router.RefineAnswerIn(text="13", reading_error=False),
+                                   db, None)
+    assert r["reading_flag"]["reading_error"] is False
+    # tableau : la confiance retenue est celle de la case mal lue
+    db.query(OcrAttempt).filter_by(zone_id=alice["table"].zone_id).one().raw_json = {
+        "cells": ["5", "9"], "cell_confidences": [0.99, 0.6]}
+    db.commit()
+    r = scans_router.refine_answer(alice["table"].id,
+                                   scans_router.RefineAnswerIn(cells=["5", "8"]), db, None)
+    assert r["reading_flag"]["reading_error"] is True
+    assert r["reading_flag"]["false_positive"] is False
+    assert r["reading_flag"]["prior_confidence"] == 0.6
+    # une reprise de SA propre lecture n'est pas une erreur de la machine
+    r = scans_router.refine_answer(alice["table"].id,
+                                   scans_router.RefineAnswerIn(cells=["5", "7"]), db, None)
+    assert r["reading_flag"]["reading_error"] is False
+    assert r["reading_errors"] == {"count": 1, "false_positives": 1}
+    assert scans_router.refine_overview(batch.id, db)["reading_errors"]["count"] == 1
+    assert db.query(ReviewEvent).filter_by(false_positive=True).count() == 1
+
+
+def test_grid_double_check_and_extra_links_are_accepted_and_regraded(db):
+    a, batch, responses = _seed(db)
+    alice = responses["Alice A"]
+    copy = alice["copy"]
+    page = db.query(DocumentPage).filter_by(copy_id=copy.id).one()
+    grid = {"comparator": "grid", "max_score": 2, "bareme_points": 2, "cols": ["V", "F"],
+            "rows": [{"label": "a", "correct": 0}, {"label": "b", "correct": 1}]}
+    g, gz = _item(db, copy, page, 5, "checkbox_grid", grid,
+                  {"type": "grid", "rows": grid["rows"]}, 300)
+    gresp = _answer(db, g, gz, score=2.0, max_score=2, selected=[0, 1])
+    match = {"comparator": "matching", "max_score": 2, "bareme_points": 2,
+             "left": ["a", "b"], "right": ["1", "2"]}
+    m, mz = _item(db, copy, page, 6, "matching", match,
+                  {"type": "matching", "pairs": [[0, 0], [1, 1]]}, 200)
+    mresp = _answer(db, m, mz, score=2.0, max_score=2)
+    db.commit()
+    # double coche sur la 1re ligne : elle devient fausse
+    r = scans_router.refine_answer(gresp.id, scans_router.RefineAnswerIn(
+        selected_choices=[[0, 1], 1]), db, None)
+    assert _zone_points(r["copy"], gresp.id) == 1.0
+    detail = scans_router.refine_response_detail(gresp.id, db)
+    assert detail["answer"] == {"selected_choices": [[0, 1], 1]}
+    # liaison en trop depuis « a » : le point se partage
+    r = scans_router.refine_answer(mresp.id, scans_router.RefineAnswerIn(
+        selected_pairs=[[0, 0], [0, 1], [1, 1]]), db, None)
+    assert _zone_points(r["copy"], mresp.id) < 2.0
+    assert refine._latest_decision(db, mresp.id).reason_code == "teacher_answer"

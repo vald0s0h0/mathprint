@@ -47,9 +47,18 @@ def snapshot(db: Session, resp: StudentResponse, item: CopyItem, zone: ResponseZ
     """État d'une réponse à un instant : ce qui part en correction, la note, la page."""
     decision = (db.query(GradingDecision).filter_by(response_id=resp.id)
                 .order_by(GradingDecision.created_at.desc()).first())
+    from .pipeline import effective_reading
+    from .refine import current_answer
+    reading = effective_reading(db, zone.id)
+    raw = (reading.raw_json or {}) if reading else {}
     return {
         "synthesis": skeleton.zone_synthesis(db, resp, item, zone),
         "page": skeleton.page_view(db, copy, zone.page_id),
+        # lecture qui faisait foi : qui l'a produite, et avec quelle assurance
+        # la réponse telle que lue (format de l'éditeur d'Affiner)
+        "answer": current_answer(db, resp, item),
+        "reading": ({"provider": reading.provider, "confidence": reading.confidence,
+                     "cell_confidences": raw.get("cell_confidences")} if reading else None),
         "decision": ({"score": decision.score, "max_score": decision.max_score,
                       "source": decision.source, "reason_code": decision.reason_code,
                       "evidence": decision.evidence_json} if decision else None),
@@ -133,16 +142,70 @@ def _scan_files(folder: Path, copy: Copy, zone: ResponseZone) -> list[str]:
     return files
 
 
+# Lectures humaines : les corriger n'est pas une erreur de la machine.
+HUMAN_PROVIDERS = ("teacher_ocr", "teacher")
+
+
+def _seen(side: dict) -> dict:
+    return {k: v for k, v in side["synthesis"].items()
+            if k not in ("source", "teacher", "points", "bareme")}
+
+
+def _changed_cells(before: dict, after: dict) -> list[int] | None:
+    """Rangs des cases d'un tableau dont la lecture a changé (None : pas un tableau)."""
+    b = (before.get("answer") or {}).get("cells")
+    a = (after.get("answer") or {}).get("cells")
+    if b is None or a is None:
+        return None
+    n = max(len(b), len(a))
+    b, a = list(b) + [""] * (n - len(b)), list(a) + [""] * (n - len(a))
+    return [i for i in range(n) if str(b[i] or "").strip() != str(a[i] or "").strip()]
+
+
+def reading_verdict(before: dict, after: dict, flagged: bool | None) -> dict:
+    """Erreur de lecture signalée ? Faux positif ?
+
+    - erreur de lecture : la lecture a changé, la précédente venait de la machine
+      (pas d'une reprise du professeur), et le professeur ne l'a pas décochée
+      (`flagged` False = « je change d'avis sur la note, l'élève avait bien écrit ça ») ;
+    - faux positif : cette lecture fautive avait une confiance >= seuil d'acceptation
+      automatique (grading.AUTO_CONFIDENCE_MIN) — la machine se croyait sûre. Dans un
+      tableau, la confiance retenue est la plus haute des cases MAL lues."""
+    from .grading import AUTO_CONFIDENCE_MIN
+    prior = before.get("reading") or {}
+    provider, conf = prior.get("provider"), prior.get("confidence")
+    changed = (before.get("answer") != after.get("answer")
+               if "answer" in before and "answer" in after else _seen(before) != _seen(after))
+    error = bool(changed and flagged is not False and provider
+                 and provider not in HUMAN_PROVIDERS)
+    cells = _changed_cells(before, after)
+    per_cell = prior.get("cell_confidences")
+    if error and cells and isinstance(per_cell, list):
+        vals = [float(per_cell[i]) for i in cells
+                if i < len(per_cell) and isinstance(per_cell[i], (int, float))]
+        if vals:
+            conf = max(vals)
+    conf = float(conf) if isinstance(conf, (int, float)) else None
+    return {"reading_error": error,
+            "false_positive": bool(error and conf is not None and conf >= AUTO_CONFIDENCE_MIN),
+            "prior_provider": provider, "prior_confidence": conf}
+
+
 def record(db: Session, *, stage: str, action: str, resp: StudentResponse, item: CopyItem,
            zone: ResponseZone, copy: Copy, batch: ScanBatch | None, before: dict, after: dict,
-           user_id: str | None = None) -> ReviewEvent | None:
-    """Écrit l'événement et son dossier. Rien si la modification ne change rien."""
+           user_id: str | None = None, reading_error: bool | None = None) -> ReviewEvent | None:
+    """Écrit l'événement et son dossier. Rien si la modification ne change rien.
+    `reading_error` : réponse du professeur à « c'est une erreur de lecture »
+    (None = non demandé : vrai par défaut dès que la lecture change)."""
     score = lambda s: ((s.get("decision") or {}).get("score"), (s.get("decision") or {}).get("max_score"))  # noqa: E731
-    seen = lambda s: {k: v for k, v in s["synthesis"].items()                                       # noqa: E731
-                      if k not in ("source", "teacher", "points", "bareme")}
-    if seen(before) == seen(after) and score(before) == score(after):
+    if (_seen(before) == _seen(after) and score(before) == score(after)
+            and before.get("answer") == after.get("answer")):
         return None
-    ev = ReviewEvent(stage=stage, action=action, user_id=user_id,
+    verdict = (reading_verdict(before, after, reading_error) if action == "answer"
+               else {"reading_error": False, "false_positive": False,
+                     "prior_provider": (before.get("reading") or {}).get("provider"),
+                     "prior_confidence": (before.get("reading") or {}).get("confidence")})
+    ev = ReviewEvent(stage=stage, action=action, user_id=user_id, **verdict,
                      batch_id=batch.id if batch else None, assessment_id=copy.assessment_id,
                      copy_id=copy.id, response_id=resp.id, zone_id=zone.id, sequence=item.sequence,
                      response_type=item.response_type,
@@ -174,5 +237,19 @@ def event_dict(ev: ReviewEvent, files: list[str] | None = None) -> dict:
             "category": ev.category, "status": ev.status, "batch_id": ev.batch_id,
             "assessment_id": ev.assessment_id, "copy_id": ev.copy_id, "response_id": ev.response_id,
             "zone_id": ev.zone_id, "sequence": ev.sequence, "response_type": ev.response_type,
+            "reading_error": bool(ev.reading_error), "false_positive": bool(ev.false_positive),
+            "prior_provider": ev.prior_provider, "prior_confidence": ev.prior_confidence,
             "before": ev.before_json, "after": ev.after_json, "context": ev.context_json,
             "files": files, "folder": ev.folder, "treated_at": ev.treated_at, "treated_note": ev.treated_note}
+
+
+def batch_reading_errors(db: Session, batch_id: str) -> dict:
+    """Erreurs de lecture signalées sur un lot (la dernière par réponse fait foi) :
+    nombre, et parmi elles les faux positifs. Affiché dans Affiner et la revue."""
+    latest: dict[str, ReviewEvent] = {}
+    for ev in (db.query(ReviewEvent).filter(ReviewEvent.batch_id == batch_id,
+                                            ReviewEvent.action == "answer")
+               .order_by(ReviewEvent.created_at)):
+        latest[ev.response_id] = ev
+    flagged = [ev for ev in latest.values() if ev.reading_error]
+    return {"count": len(flagged), "false_positives": sum(1 for ev in flagged if ev.false_positive)}

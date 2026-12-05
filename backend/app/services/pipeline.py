@@ -151,8 +151,11 @@ def _recognized_answer_issue(item: CopyItem, *, selected: list[int] | None,
             return "qcm_reading_mismatch"
     elif comparator == "grid" and selected is not None:
         rows, cols = policy.get("rows") or [], policy.get("cols") or []
+        # une ligne peut porter une liste de colonnes : double coche saisie par le professeur
+        flat = [c for v in selected for c in (v if isinstance(v, list) else [v])]
         if (len(selected) != len(rows)
-                or any(not isinstance(i, int) or i < -1 or i >= len(cols) for i in selected)):
+                or any(isinstance(v, list) and len(set(v)) != len(v) for v in selected)
+                or any(not isinstance(i, int) or i < -1 or i >= len(cols) for i in flat)):
             return "grid_reading_mismatch"
     elif comparator == "table_cells" and cell_texts is not None:
         if len(cell_texts) != len(grader.fillable_cells(policy)):
@@ -1501,32 +1504,144 @@ def _student_pairs(db: Session, zone: ResponseZone, decision: GradingDecision) -
     return {tuple(p) for p in (pairs or []) if isinstance(p, (list, tuple)) and len(p) == 2}
 
 
+def _hand_value(cell: dict) -> str:
+    """Une réponse attendue telle qu'un professeur l'écrirait à la main dans la
+    case : « 3/4 », « 2,5 », « √5 » (handwriting.plain), sans LaTeX."""
+    from . import handwriting
+    ctype, value = cell.get("type"), cell.get("value")
+    if ctype == "rational" and isinstance(value, (list, tuple)) and len(value) == 2:
+        return f"{value[0]}/{value[1]}"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if ctype == "decimal":
+        value = str(value).replace(".", ",")
+    if isinstance(value, (list, dict)):
+        return ""
+    return handwriting.plain(value).strip()
+
+
+def _blank_answers(policy: dict, texts: list, credits: list[float],
+                   wrong_too: bool = False) -> dict[int, str]:
+    """Réponse à écrire dans chaque case LAISSÉE VIDE par l'élève (rang -> texte) —
+    et, avec `wrong_too`, dans chaque case FAUSSE (sa correction, à côté du barré).
+    Dans un groupe de cases interchangeables, une case reçoit une réponse du groupe
+    que l'élève n'a pas déjà donnée juste ailleurs."""
+    flat = grader.fillable_cells(policy)
+    texts = [str(t or "").strip() for t in texts] + [""] * max(0, len(flat) - len(texts))
+    blank = [k for k in range(len(flat)) if flat[k].get("input") != "single_choice"
+             and (not texts[k] or (wrong_too and k < len(credits) and credits[k] < 1.0))]
+    if not blank:
+        return {}
+    out: dict[int, str] = {}
+    groups = grader.interchangeable_groups(policy)
+    done: set[int] = set()
+    for group in groups:
+        remaining = [flat[i] for i in group]
+        for j in group:
+            if texts[j] and j < len(credits) and credits[j] >= 1.0:
+                solo = {**policy, "cells": [[c] for c in remaining],
+                        "unordered": False, "interchangeable": []}
+                for r, cell in enumerate(remaining):
+                    probe = [""] * len(remaining)
+                    probe[r] = texts[j]
+                    if (grader.table_credits(solo, probe)[r] or 0.0) >= 1.0:
+                        remaining.pop(r)
+                        break
+        for k in group:
+            if k in blank and remaining:
+                out[k] = _hand_value(remaining.pop(0))
+            done.add(k)
+    for k in blank:
+        if k not in done:
+            out[k] = _hand_value(flat[k])
+    return {k: v for k, v in out.items() if v}
+
+
+def _page_ink(db: Session, zone: ResponseZone, item: CopyItem, cache: dict | None):
+    """Scan recalé de la page d'une zone (overlay_layout.PageInk), lu une fois par page."""
+    from .overlay_layout import PageInk
+    if cache is None:
+        cache = {}
+    if zone.page_id not in cache:
+        copy = db.get(Copy, item.copy_id)
+        assessment_id = copy.assessment_id if copy is not None else None
+        path = (settings.data_dir / "assessments" / assessment_id / "scans" / "derived"
+                / f"page-{zone.page_id}.png") if assessment_id else None
+        page = PageInk(path if path and path.exists() else None)
+        page.taken = []                     # corrections déjà posées sur la page
+        cache[zone.page_id] = page
+    return cache[zone.page_id]
+
+
+def _rect(geo: dict) -> dict:
+    return {k: float(geo[k]) for k in ("x_pt", "y_pt", "w_pt", "h_pt")}
+
+
+def _written_correction(page, text: str, anchor: dict, box: dict, zone: ResponseZone) -> dict | None:
+    """La bonne réponse écrite à la main près de ce qui a été barré : à la première
+    place blanche du scan (overlay_layout.PageInk.place_text), jamais sur la bande de
+    note ni sur les marques du bord de carte. Sans place blanche (copie très chargée),
+    elle s'écrit en petit au-dessus de la réponse."""
+    from .overlay_layout import union
+    from .pdfgen import HAND_ANSWER_FS, HAND_FONT, _hand_safe
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    text = _hand_safe(text)
+    if not text.strip():
+        return None
+    meta = zone.meta_json or {}
+    forbidden = list(page.taken)
+    strip = meta.get("correction_strip")
+    if strip and strip.get("w_pt"):
+        forbidden.append(_rect(strip))
+    edge = _card_right(zone)
+    forbidden.append({"x_pt": edge - 7.0, "y_pt": 0.0, "w_pt": 30.0, "h_pt": 2000.0})
+    width_at = lambda fs: stringWidth(text, HAND_FONT, fs)  # noqa: E731
+    spot = page.place_text(width_at, HAND_ANSWER_FS, anchor, box, forbidden)
+    if spot is None:
+        fs = HAND_ANSWER_FS * 0.62
+        w = width_at(fs)
+        spot = {"x_pt": anchor["x_pt"] + anchor["w_pt"] - w * 0.4,
+                "y_pt": anchor["y_pt"] + anchor["h_pt"] + 0.8, "w_pt": w, "h_pt": fs * 0.78, "fs": fs}
+    page.taken.append(union(spot))
+    return {"x_pt": spot["x_pt"], "y_pt": spot["y_pt"], "w_pt": spot["w_pt"],
+            "h_pt": spot["h_pt"], "fs": spot["fs"], "text": text}
+
+
+def _struck(page, printed: dict, mark_window: dict | None = None) -> dict:
+    """Ce qu'il faut barrer : la réponse imprimée (case + libellé) étendue à l'encre de
+    l'élève autour de sa case (une coche déborde souvent)."""
+    from .overlay_layout import grow, union
+    ink = page.ink_bbox(grow(mark_window, 1.5), reach=6.0, inset=0.0) if mark_window else None
+    return union(printed, ink)
+
+
 def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
-                decision: GradingDecision) -> dict | None:
-    """Marques d'overlay d'une réponse — règle UNIQUE pour tous les types : sur
-    le bord droit du cadre de la carte, une petite marque PAR LIGNE de réponse,
-    alignée sur elle — coche (trait fin) si la ligne est juste, croix (trait
-    épais, pour repérer les erreurs d'un coup d'œil) sinon. Plus de récap global
-    par exercice : la note de barème sous la carte suffit.
+                decision: GradingDecision, pages: dict | None = None) -> dict | None:
+    """Marques d'overlay d'une réponse — gestes du professeur au stylo.
 
-    Corrections visibles, uniquement là où c'est faux :
-    - QCM : la bonne réponse ENTOURÉE (case + libellé) et sa case REMPLIE ; en
-      choix multiple, les réponses fausses de l'élève sont en plus BARRÉES ;
-    - grille cochée : la bonne case REMPLIE sur chaque ligne fausse ;
-    - points à relier : le trait attendu en pointillés, seulement pour les
-      liaisons fausses ; marques alignées sur la colonne de DROITE ;
-    - tableaux / réponses écrites : la marque de ligne seule.
-    Une réponse partiellement créditée n'est pas « juste » : croix (les points
-    obtenus restent lisibles dans la note de barème).
+    Sur le bord droit du cadre de la carte, une marque PAR LIGNE de réponse : coche
+    fine si la ligne est juste, croix épaisse sinon (repérage d'un coup d'œil).
 
-    Retourne {edge_x, edge: [{y, ok}], circles, strikes, fills, links} ; None si
-    la géométrie manque (copies antérieures aux repères)."""
+    Puis, uniquement là où c'est faux, sur la réponse elle-même :
+    - ce que l'élève a coché ou écrit de FAUX est BARRÉ d'une oblique (case, libellé et
+      encre de l'élève autour) ;
+    - la réponse attendue qu'il n'a pas cochée est ENTOURÉE (ellipse si elle est courte,
+      boucle souple sinon) et sa case reçoit une CROIX, comme il fallait la cocher ;
+    - tableau / réponse courte : la valeur fausse est barrée et la bonne valeur écrite à
+      la main dans la première place blanche à côté ; une case vide reçoit la réponse ;
+    - points à relier : une croix sur chaque trait faux, la liaison attendue en pointillés.
+    Une réponse partiellement créditée n'est pas « juste » : croix de bord.
+
+    `pages` : cache des scans par page (overlay_layout.PageInk), partagé par l'appelant
+    pour une copie. Retourne {edge_x, edge, strikes, loops, crosses, links, link_crosses,
+    hand} ; None si la géométrie manque (copies antérieures aux repères)."""
     rtype = item.response_type
     meta = zone.meta_json or {}
     expected = item.expected_json or {}
     full = decision.score >= decision.max_score
-    marks = {"edge_x": _card_right(zone), "edge": [], "circles": [], "strikes": [],
-             "fills": [], "links": []}
+    marks = {"edge_x": _card_right(zone), "edge": [], "strikes": [], "loops": [],
+             "crosses": [], "links": [], "link_crosses": [], "hand": []}
+    page = _page_ink(db, zone, item, pages)
 
     if rtype.startswith("qcm"):
         boxes = meta.get("boxes") or []
@@ -1546,12 +1661,13 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
             rects = qcm_answer_rects((item.grading_json or {}).get("choices") or [],
                                      {"x_pt": zone.x_pt, "y_pt": zone.y_pt,
                                       "w_pt": zone.w_pt, "h_pt": zone.h_pt}, boxes)
-            marks["circles"] = [rects[i] for i in sorted(correct) if i in rects]
-            # bonne case aussi REMPLIE (comme les grilles) : la réponse attendue
-            # est montrée exactement comme l'élève aurait dû la cocher
-            marks["fills"] = [by_index[i] for i in sorted(correct) if i in by_index]
-            if not _qcm_exclusive(item):
-                marks["strikes"] = [rects[i] for i in sorted(selected - correct) if i in rects]
+            for i in sorted(selected - correct):
+                if i in rects:
+                    marks["strikes"].append(_struck(page, _rect(rects[i]), _rect(by_index[i])))
+            for i in sorted(correct - selected):
+                if i in rects:
+                    marks["loops"].append(_rect(rects[i]))
+                    marks["crosses"].append(_rect(by_index[i]))
         return marks
 
     if rtype == "checkbox_grid":
@@ -1571,21 +1687,32 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
             return None
         for ri in sorted(by_row):
             correct = rows[ri].get("correct") if ri < len(rows) else None
-            sel = selected[ri] if ri < len(selected) else -1
+            sel = grader.grid_value(selected[ri]) if ri < len(selected) else -1
             ok = sel == correct
             marks["edge"].append({"y": _center_y(by_row[ri][0]), "ok": ok})
-            if not ok:
-                marks["fills"] += [b for b in by_row[ri] if b.get("col") == correct]
+            if ok:
+                continue
+            for b in by_row[ri]:
+                col = b.get("col")
+                if col != correct and grader.grid_checked(sel, col):
+                    marks["strikes"].append(_struck(page, _rect(b), _rect(b)))
+                elif col == correct:
+                    marks["loops"].append(_rect(b))
+                    if not grader.grid_checked(sel, col):
+                        marks["crosses"].append(_rect(b))
         return marks
 
     if rtype in ("table_fill", "multi_blank"):
+        from .overlay_layout import grow
         ocr = _latest_ocr(db, zone.id)
         raw_json = (ocr.raw_json or {}) if ocr else {}
+        texts = raw_json.get("cells") or []
         # verdicts explicites du professeur (correction case par case) : ils
         # font foi sur la relecture du texte
-        credits = grader.cell_marks(item.grading_json, raw_json.get("cells") or [],
-                                    raw_json.get("cell_credits"))
+        credits = grader.cell_marks(item.grading_json, texts, raw_json.get("cell_credits"))
         exp_cells = expected.get("cells", [])
+        # bonne valeur de chaque case vide ou fausse (écrite à la main par l'overlay)
+        fixes = {} if full else _blank_answers(item.grading_json or {}, texts, credits, wrong_too=True)
         cells, k = [], 0
         for ri, row in enumerate(meta.get("cells", [])):
             for ci, cell in enumerate(row):
@@ -1594,9 +1721,35 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
                 if given or not cell:
                     continue
                 credit = 1.0 if full else (credits[k] if k < len(credits) else 0.0)
+                written = str((texts[k] if k < len(texts) else "") or "").strip()
                 if cell.get("input") == "single_choice" and credit < 1.0:
                     want = exp_cells[ri][ci]["value"]
-                    marks["fills"] += [box for box in cell.get("boxes", []) if box["value"] == want]
+                    for box in cell.get("boxes", []):
+                        if box["value"] == want:
+                            marks["loops"].append(_rect(box))
+                            if written != want:
+                                marks["crosses"].append(_rect(box))
+                        elif written and box["value"] == written:
+                            marks["strikes"].append(_struck(page, _rect(box), _rect(box)))
+                elif k in fixes and cell.get("w_pt"):
+                    box = _rect(cell)
+                    seen = page.ink_bbox(box) if not written else None
+                    if not written and seen is None:
+                        marks["hand"].append({**box, "text": fixes[k]})       # case vide
+                    elif not written:
+                        # lue vide mais encrée (rature, écriture illisible) : jamais par-dessus
+                        # l'encre de l'élève, et rien de barré puisque rien n'a été lu
+                        fix = _written_correction(page, fixes[k], seen, box, zone)
+                        if fix:
+                            marks["hand"].append(fix)
+                    else:
+                        ink = page.ink_bbox(box) or grow(
+                            {"x_pt": box["x_pt"] + box["w_pt"] / 2, "y_pt": box["y_pt"] + box["h_pt"] / 2,
+                             "w_pt": 0.0, "h_pt": 0.0}, min(10.0, box["w_pt"] * 0.3), min(6.0, box["h_pt"] * 0.3))
+                        marks["strikes"].append(ink)
+                        fix = _written_correction(page, fixes[k], ink, box, zone)
+                        if fix:
+                            marks["hand"].append(fix)
                 cells.append({**cell, "_ok": credit >= 1.0})
                 k += 1
         if not cells:
@@ -1614,10 +1767,16 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
         got = set(exp_pairs) if full else _student_pairs(db, zone, decision)
         by_right = {rj: (li, rj) for li, rj in exp_pairs}
         horizontal = meta.get("orientation") == "horizontal"
+        centre = lambda p: (p["x_pt"] + p["w_pt"] / 2, _center_y(p))  # noqa: E731
+        # chaque trait FAUX de l'élève (mauvaise liaison, trait en trop) : une croix en son milieu
+        for li, rj in sorted(got - set(exp_pairs)):
+            if li in left and rj in right:
+                (x1, y1), (x2, y2) = centre(left[li]), centre(right[rj])
+                marks["link_crosses"].append({"x": (x1 + x2) / 2, "y": (y1 + y2) / 2})
         trap_links = {pair[1] for pair in got} - set(by_right)
         for rj in sorted(right, key=lambda j: -_center_y(right[j])):
             if rj in trap_links:
-                # piège relié par l'élève : une croix sur ce point, sans trait attendu
+                # piège relié par l'élève : croix de bord en face du point
                 rp = right[rj]
                 if horizontal:
                     marks["edge"].append({"x": rp["x_pt"] + rp["w_pt"] + EDGE_MARK_SIZE / 2 + 0.6 * mm,
@@ -1639,7 +1798,6 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
                 marks["edge"].append({"y": _center_y(rp), "ok": ok})
             lp = left.get(pair[0])
             if not ok and lp:
-                rp = right[rj]
                 marks["links"].append({"x1": lp["x_pt"] + lp["w_pt"] / 2, "y1": _center_y(lp),
                                        "x2": rp["x_pt"] + rp["w_pt"] / 2, "y2": _center_y(rp)})
         return marks
@@ -1649,6 +1807,22 @@ def _zone_marks(db: Session, item: CopyItem, zone: ResponseZone,
         y = float(zone.y_pt) + float(zone.h_pt) - 4.0 * mm
     else:                                   # short_text (en ligne ou en zone) et repli
         y = float(zone.y_pt) + float(zone.h_pt) / 2
+        if rtype == "short_text" and not full:
+            text = _hand_value(expected) if expected.get("type") != "text" else \
+                str(expected.get("value") or "").strip()
+            if text and len(text) <= 30:
+                box = _rect({"x_pt": zone.x_pt, "y_pt": zone.y_pt, "w_pt": zone.w_pt, "h_pt": zone.h_pt})
+                ink = page.ink_bbox(box)
+                if ink is None and (decision.reason_code == "blank" or page.available):
+                    # réponse laissée VIDE : la bonne réponse, écrite à la main dans la case
+                    marks["hand"].append({**box, "text": text})
+                else:
+                    # on barre ce qui a été LU faux ; une case lue vide mais encrée ne l'est pas
+                    if ink is not None and decision.reason_code != "blank":
+                        marks["strikes"].append(ink)
+                    fix = _written_correction(page, text, ink or box, box, zone)
+                    if fix:
+                        marks["hand"].append(fix)
     marks["edge"].append({"y": y, "ok": full})
     return marks
 
@@ -1742,6 +1916,7 @@ def copy_overlay_pages(db: Session, assessment: Assessment, copy: Copy,
     group_members: dict[tuple, list[dict]] = {}
     # erreurs vaincues sur CE devoir (services.revenge) : mention sous la note de la carte
     vanquished = revenge.vanquished_items(db, copy, assessment.subject_id or "math")
+    page_inks: dict = {}        # scans des pages, lus une fois pour toute la copie
     for item in items:
         resp = db.query(StudentResponse).filter_by(copy_item_id=item.id).first()
         zone = db.query(ResponseZone).filter_by(item_id=item.id).first()
@@ -1767,7 +1942,7 @@ def copy_overlay_pages(db: Session, assessment: Assessment, copy: Copy,
                  # plus de guide à l'overlay : les guides sont des encadrés
                  # de l'énoncé, imprimés (ou non) dès le sujet
                  "text": "",
-                 "marks": _zone_marks(db, item, zone, decision),
+                 "marks": _zone_marks(db, item, zone, decision, page_inks),
                  # repères de l'aperçu interactif, ignorés par le rendu PDF
                  "response_id": resp.id, "sequence": item.sequence}
         if item.id in vanquished:

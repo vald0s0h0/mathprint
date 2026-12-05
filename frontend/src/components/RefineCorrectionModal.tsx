@@ -74,12 +74,19 @@ type CopyView = {
   /** Version de l'appréciation : l'aperçu imprimé est rechargé quand elle change. */
   appreciation_key?: string | null
 }
-type RefineStatus = { stale: boolean; rebuilding: boolean; error: string | null; overlay_printed: boolean }
+type ReadingErrors = { count: number; false_positives: number }
+type RefineStatus = { stale: boolean; rebuilding: boolean; error: string | null; overlay_printed: boolean
+  reading_errors?: ReadingErrors }
 type Overview = RefineStatus & {
   batch_id: string; assessment_id: string; title: string; copies: CopyEntry[]
 }
 type EditKind = 'qcm' | 'grid' | 'matching' | 'cells' | 'text' | 'points'
-type Answer = { selected_choices?: number[]; selected_pairs?: number[][]; cells?: string[]; text?: string }
+// grille : une ligne vaut -1 (rien), une colonne, ou une liste de colonnes (double coche)
+type GridRow = number | number[]
+type Answer = { selected_choices?: GridRow[]; selected_pairs?: number[][]; cells?: string[]; text?: string }
+// ce que le journal de revue a retenu d'une modification
+type ReadingFlag = { reading_error: boolean; false_positive: boolean
+  prior_provider: string | null; prior_confidence: number | null }
 type Detail = {
   response_id: string; group_label: string; sequence: number; response_type: string
   edit_kind: EditKind; answer: Answer
@@ -96,7 +103,7 @@ type Detail = {
            auto_credit: number | null; teacher_credit: number | null }[]
 }
 type ApplyResult = RefineStatus & { copy: CopyView | null; uncertain: boolean; reason: string
-  remaining_ocr?: number }
+  remaining_ocr?: number; reading_flag?: ReadingFlag | null }
 
 // Paragraphe d'appréciation qui n'est qu'une formule : « $$…$$ ».
 
@@ -461,10 +468,12 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
   }
 
   if (detail.edit_kind === 'qcm') {
-    const chosen = new Set(answer.selected_choices ?? [])
+    const chosen = new Set((answer.selected_choices ?? []) as number[])
     const correct = new Set(detail.expected.correct ?? [])
+    const double = correct.size === 1 && chosen.size > 1
     return (
       <Stack gap={8}>
+        <Text size="xs" c="dimmed">Cochez TOUT ce que l’élève a coché, double coche comprise.</Text>
         {detail.choices.map((choice, i) => (
           <Group key={i} gap="xs" wrap="nowrap" align="flex-start">
             <Checkbox checked={chosen.has(i)} mt={2}
@@ -478,6 +487,7 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
             {correct.has(i) && <Badge size="xs" color="green" variant="light" style={{ flexShrink: 0 }}>attendu</Badge>}
           </Group>
         ))}
+        {double && <Badge size="sm" color="orange" variant="light" w="fit-content">double coche : comptée fausse</Badge>}
       </Stack>
     )
   }
@@ -485,13 +495,21 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
   if (detail.edit_kind === 'grid' && detail.grid) {
     const grid = detail.grid
     const sel = answer.selected_choices ?? []
-    const setRow = (ri: number, col: number) => {
-      const next = [...sel]
+    const colsOf = (v: GridRow | undefined): number[] =>
+      Array.isArray(v) ? v : (v === undefined || v < 0 ? [] : [v])
+    // une case se coche ou se décoche ; deux cases sur une ligne = double coche
+    const toggle = (ri: number, col: number) => {
+      const next: GridRow[] = [...sel]
       while (next.length < grid.rows.length) next.push(-1)
-      next[ri] = next[ri] === col ? -1 : col
+      const cur = colsOf(next[ri])
+      const cols = cur.includes(col) ? cur.filter((c) => c !== col) : [...cur, col].sort((a, b) => a - b)
+      next[ri] = cols.length === 0 ? -1 : cols.length === 1 ? cols[0] : cols
       onChange({ selected_choices: next })
     }
+    const doubles = sel.filter((v) => Array.isArray(v)).length
     return (
+      <Stack gap={6}>
+      <Text size="xs" c="dimmed">Cochez ce que l’élève a coché : deux cases sur une ligne = double coche (ligne fausse).</Text>
       <Table withRowBorders verticalSpacing={4} horizontalSpacing={6} fz="sm">
         <Table.Thead>
           <Table.Tr>
@@ -506,7 +524,8 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
               {grid.cols.map((_, ci) => (
                 <Table.Td key={ci} ta="center" style={grid.correct[ri] === ci
                   ? { background: 'var(--mantine-color-green-light)' } : undefined}>
-                  <Checkbox checked={sel[ri] === ci} onChange={() => setRow(ri, ci)}
+                  <Checkbox checked={colsOf(sel[ri]).includes(ci)} onChange={() => toggle(ri, ci)}
+                    color={Array.isArray(sel[ri]) ? 'orange' : undefined}
                     aria-label={`Ligne ${ri + 1}, colonne ${ci + 1}`}
                     styles={{ body: { justifyContent: 'center' } }} />
                 </Table.Td>
@@ -515,22 +534,26 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
           ))}
         </Table.Tbody>
       </Table>
+      {doubles > 0 && <Badge size="sm" color="orange" variant="light" w="fit-content">
+        {count(doubles, 'ligne(s) doublement cochée(s)')}</Badge>}
+      </Stack>
     )
   }
 
   if (detail.edit_kind === 'matching' && detail.matching) {
     const m = detail.matching
     const pairs = answer.selected_pairs ?? []
-    const rightOf = (li: number) => pairs.find((p) => p[0] === li)?.[1] ?? null
-    const expectedRight = (li: number) => m.pairs.find((p) => p[0] === li)?.[1] ?? null
-    // une colonne de droite ne se relie qu'une fois : la choisir pour une autre
-    // ligne la retire de la précédente
+    const linked = (li: number, ri: number) => pairs.some((p) => p[0] === li && p[1] === ri)
+    const isExpected = (li: number, ri: number) => m.pairs.some((p) => p[0] === li && p[1] === ri)
+    // chaque trait se pose ou s'enlève seul, comme l'élève l'a tracé : un point peut
+    // porter plusieurs traits (liaisons en trop), la note les partage
     const link = (li: number, ri: number) => {
-      const current = rightOf(li)
-      const rest = pairs.filter((p) => p[0] !== li && p[1] !== ri)
-      onChange({ selected_pairs: current === ri ? rest
-        : [...rest, [li, ri]].sort((a, b) => a[0] - b[0]) })
+      onChange({ selected_pairs: linked(li, ri)
+        ? pairs.filter((p) => !(p[0] === li && p[1] === ri))
+        : [...pairs, [li, ri]].sort((a, b) => a[0] - b[0] || a[1] - b[1]) })
     }
+    const degree = (side: 0 | 1, i: number) => pairs.filter((p) => p[side] === i).length
+    const extra = m.left.some((_, li) => degree(0, li) > 1) || m.right.some((_, ri) => degree(1, ri) > 1)
     return (
       <Stack gap={10}>
         {m.left.map((label, li) => (
@@ -539,9 +562,9 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
             <Group gap={6}>
               {m.right.map((r, ri) => (
                 <Button key={ri} size="compact-sm" radius="xl"
-                  variant={rightOf(li) === ri ? 'filled' : 'default'}
-                  color={rightOf(li) === ri ? 'indigo' : undefined}
-                  style={expectedRight(li) === ri
+                  variant={linked(li, ri) ? 'filled' : 'default'}
+                  color={linked(li, ri) ? (degree(0, li) > 1 || degree(1, ri) > 1 ? 'orange' : 'indigo') : undefined}
+                  style={isExpected(li, ri)
                     ? { boxShadow: '0 0 0 2px var(--mantine-color-green-5)' } : undefined}
                   onClick={() => link(li, ri)}>
                   <MathAnswer text={r} />
@@ -550,7 +573,8 @@ function AnswerEditor({ detail, answer, onChange, onSubmit }: {
             </Group>
           </div>
         ))}
-        <Text size="xs" c="dimmed">Contour vert = liaison attendue.</Text>
+        {extra && <Badge size="sm" color="orange" variant="light" w="fit-content">liaisons en trop : le point se partage</Badge>}
+        <Text size="xs" c="dimmed">Contour vert = liaison attendue. Plusieurs traits par point possibles, comme sur la copie.</Text>
       </Stack>
     )
   }
@@ -631,7 +655,9 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
   const [answer, setAnswer] = useState<Answer>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<{ uncertain: boolean; reason: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ uncertain: boolean; reason: string; flag?: ReadingFlag | null } | null>(null)
+  // la machine a-t-elle MAL LU la copie ? (décoché : le professeur change d'avis sur la note)
+  const [readingError, setReadingError] = useState(true)
   const [points, setPoints] = useState<number | ''>('')
   const [showPoints, setShowPoints] = useState(false)
   const [feedbackText, setFeedbackText] = useState('')
@@ -647,7 +673,7 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
 
   useEffect(() => {
     let alive = true
-    setDetail(null); setError(null); setFeedback(null); setShowPoints(false)
+    setDetail(null); setError(null); setFeedback(null); setShowPoints(false); setReadingError(true)
     load().catch((e) => { if (alive) setError((e as Error).message) })
     return () => { alive = false }
   }, [load])
@@ -660,10 +686,10 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
     setBusy(true); setError(null)
     try {
       const r = kind === 'answer'
-        ? await api.post<ApplyResult>(`${base}/${responseId}/answer`, answer)
+        ? await api.post<ApplyResult>(`${base}/${responseId}/answer`, { ...answer, reading_error: readingError })
         : await api.post<ApplyResult>(`${base}/${responseId}/points`, { points: value })
       onApplied(r, responseId)
-      setFeedback({ uncertain: r.uncertain, reason: r.reason })
+      setFeedback({ uncertain: r.uncertain, reason: r.reason, flag: r.reading_flag })
       if (r.uncertain) setShowPoints(true)
       await load()
     } catch (e) {
@@ -739,6 +765,13 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
       <AnswerEditor detail={detail} answer={answer} onChange={setAnswer}
         onSubmit={() => submit('answer')} />
 
+      {!pointsOnly && dirty && (
+        <Checkbox size="xs" checked={readingError} onChange={(e) => setReadingError(e.currentTarget.checked)}
+          label="Erreur de lecture : la machine a mal lu la copie"
+          description={readingError
+            ? 'Remontée au journal de revue ; une lecture sûre d’elle sera comptée faux positif.'
+            : 'Non remontée : l’élève avait bien écrit ce qui a été lu.'} />
+      )}
       {!pointsOnly && (
         <Group justify="space-between">
           <Button variant="subtle" color="gray" size="xs" disabled={!dirty || busy}
@@ -766,6 +799,15 @@ function ResponsePanel({ responseId, label, onBack, onApplied, review = false }:
               : `✓ Note recalculée : ${fmtPts(detail.current_points)} / ${fmtPts(bareme)}`}
           </Text>
         )
+      )}
+      {feedback?.flag?.reading_error && !busy && (
+        <Alert color={feedback.flag.false_positive ? 'red' : 'yellow'} variant="light" p="xs">
+          <Text size="xs">
+            {feedback.flag.false_positive
+              ? `Faux positif remonté : la lecture (${feedback.flag.prior_provider ?? '?'}) était sûre à ${Math.round((feedback.flag.prior_confidence ?? 0) * 100)} % et pourtant fausse.`
+              : 'Erreur de lecture remontée au journal de revue.'}
+          </Text>
+        </Alert>
       )}
       {error && <Alert color="red" variant="light" p="xs"><Text size="xs">{error}</Text></Alert>}
 
@@ -839,6 +881,7 @@ export default function RefineCorrectionModal({
   const [idx, setIdx] = useState(0)
   const [pageIdx, setPageIdx] = useState(0)
   const [remainingOcr, setRemainingOcr] = useState(0)
+  const [readingErrors, setReadingErrors] = useState<ReadingErrors | null>(null)
   const [launching, setLaunching] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -896,6 +939,7 @@ export default function RefineCorrectionModal({
           setOverview({ ...o, stale: o.stale ?? false, rebuilding: o.rebuilding ?? false,
             error: o.error ?? null, overlay_printed: o.overlay_printed ?? false })
           setRemainingOcr(o.remaining_ocr ?? 0)
+          setReadingErrors(o.reading_errors ?? null)
           setStatus({ stale: o.stale, rebuilding: o.rebuilding, error: o.error, overlay_printed: o.overlay_printed })
         })
         .catch((e) => setLoadError((e as Error).message))
@@ -1021,6 +1065,7 @@ export default function RefineCorrectionModal({
 
   function onApplied(r: ApplyResult, responseId: string) {
     if (r.remaining_ocr !== undefined) setRemainingOcr(r.remaining_ocr)
+    if (r.reading_errors) setReadingErrors(r.reading_errors)
     if (!review) setStatus({ stale: r.stale, rebuilding: r.rebuilding, error: r.error, overlay_printed: r.overlay_printed })
     setChanged((s) => new Set(s).add(responseId))
     if (r.copy) {
@@ -1257,6 +1302,14 @@ export default function RefineCorrectionModal({
             </Group>
           ) : review ? (
           <Group gap="xs" wrap="nowrap">
+            {readingErrors && readingErrors.count > 0 && (
+              <Tooltip label="Lectures corrigées et remontées au journal de revue ; faux positif = la machine était sûre d’elle et se trompait">
+                <Badge color={readingErrors.false_positives ? 'red' : 'yellow'} variant="light">
+                  {count(readingErrors.count, 'erreur(s) de lecture')}
+                  {readingErrors.false_positives ? ` · ${count(readingErrors.false_positives, 'faux positif(s)')}` : ''}
+                </Badge>
+              </Tooltip>
+            )}
             {remainingOcr > 0 && (
               <Badge color="orange" variant="light">{remainingOcr} lecture{remainingOcr > 1 ? 's' : ''} à faire dans OCRiser</Badge>
             )}
@@ -1270,6 +1323,14 @@ export default function RefineCorrectionModal({
           </Group>
           ) : (
           <Group gap="xs" wrap="nowrap">
+            {readingErrors && readingErrors.count > 0 && (
+              <Tooltip label="Lectures corrigées et remontées au journal de revue ; faux positif = la machine était sûre d’elle et se trompait">
+                <Badge color={readingErrors.false_positives ? 'red' : 'yellow'} variant="light">
+                  {count(readingErrors.count, 'erreur(s) de lecture')}
+                  {readingErrors.false_positives ? ` · ${count(readingErrors.false_positives, 'faux positif(s)')}` : ''}
+                </Badge>
+              </Tooltip>
+            )}
             {status.stale ? (
               <Badge color="orange" variant="light">overlay à régénérer</Badge>
             ) : (

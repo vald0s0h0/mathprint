@@ -861,12 +861,15 @@ def _grid_units(item: CopyItem, ocr: OcrAttempt | None,
         teacher = (decision.evidence_json or {}).get("cell_verdicts")
 
     def _col(k):
+        k = grading.grid_value(k)
+        if isinstance(k, list):         # double coche
+            return " + ".join(str(cols[c]) for c in k if 0 <= c < len(cols)) + " (double coche)"
         return cols[k] if isinstance(k, int) and 0 <= k < len(cols) else None
 
     out = []
     for i, r in enumerate(rows):
         correct = r.get("correct")
-        s = sel[i] if i < len(sel) else -1
+        s = grading.grid_value(sel[i]) if i < len(sel) else -1
         out.append({
             "index": i, "label": str(r.get("label", f"Ligne {i + 1}")),
             "expected_display": _col(correct) or "",
@@ -1193,7 +1196,8 @@ class OcrReadingIn(BaseModel):
     text: str | None = None
     latex: str | None = None
     cell_index: int | None = None
-    selected_choices: list[int] | None = None
+    # grille : une ligne peut valoir une liste de colonnes (double coche)
+    selected_choices: list[int | list[int]] | None = None
     selected_pairs: list[list[int]] | None = None
     unreadable: bool = False
 
@@ -1245,6 +1249,8 @@ def update_ocr_reading(response_id: str, body: OcrReadingIn,
     elif item.response_type.startswith("qcm"):
         if body.selected_choices is None and not body.unreadable:
             raise HTTPException(422, "selected_choices requis")
+        if not body.unreadable and not all(isinstance(i, int) for i in body.selected_choices):
+            raise HTTPException(422, "QCM : une case par indice")
         resp.selected_choices = [] if body.unreadable else sorted(set(body.selected_choices))
         raw["selected"] = resp.selected_choices
         confidence = 1.0
@@ -1252,7 +1258,8 @@ def update_ocr_reading(response_id: str, body: OcrReadingIn,
         if body.selected_choices is None and not body.unreadable:
             raise HTTPException(422, "selected_choices requis")
         rows = (item.grading_json or {}).get("rows") or []
-        resp.selected_choices = [-1] * len(rows) if body.unreadable else body.selected_choices
+        resp.selected_choices = ([-1] * len(rows) if body.unreadable
+                                 else [grading.grid_value(v) for v in body.selected_choices])
         raw["grid_selected"] = resp.selected_choices
         confidence = 1.0
     elif item.response_type == "matching":
@@ -1815,7 +1822,9 @@ def _refinable_batch(db: Session, batch_id: str) -> ScanBatch:
 def _refine_status(db: Session, b: ScanBatch) -> dict:
     db.refresh(b)   # sessions sans expire_on_commit : relire les compteurs
     return {"stale": refine.overlay_stale(b), "rebuilding": _is_running(b.id),
-            "error": b.error, "overlay_printed": b.overlay_printed}
+            "error": b.error, "overlay_printed": b.overlay_printed,
+            # erreurs de lecture signalées sur le lot (et faux positifs) : remontées au professeur
+            "reading_errors": review_log.batch_reading_errors(db, b.id)}
 
 
 def _copy_batch(db: Session, copy: Copy) -> ScanBatch:
@@ -1940,10 +1949,21 @@ def _response_detail(db: Session, resp: StudentResponse, item: CopyItem, copy: C
 
 
 class RefineAnswerIn(BaseModel):
-    selected_choices: list[int] | None = None
+    # grille : une ligne peut valoir une liste de colonnes (double coche)
+    selected_choices: list[int | list[int]] | None = None
     selected_pairs: list[list[int]] | None = None
     cells: list[str] | None = None
     text: str | None = None
+    # le professeur signale (True, défaut) ou non une ERREUR DE LECTURE de la machine
+    reading_error: bool | None = None
+
+
+def _reading_flag(ev) -> dict | None:
+    """Ce que le journal a retenu d'une modification : erreur de lecture, faux positif."""
+    if ev is None:
+        return None
+    return {"reading_error": bool(ev.reading_error), "false_positive": bool(ev.false_positive),
+            "prior_provider": ev.prior_provider, "prior_confidence": ev.prior_confidence}
 
 
 def _after_refine(db: Session, batch: ScanBatch, copy: Copy, extra: dict) -> dict:
@@ -1969,16 +1989,17 @@ def refine_answer(response_id: str, body: RefineAnswerIn,
         refine.refresh_copy(db, copy, item, out["decision"])
         refine.mark_changed(db, batch.id)
         db.flush()
-        review_log.record(db, stage="refine", action="answer", resp=resp, item=item, zone=zone,
-                          copy=copy, batch=batch, before=before,
-                          after=review_log.snapshot(db, resp, item, zone, copy),
-                          user_id=getattr(user, "id", None))
+        ev = review_log.record(db, stage="refine", action="answer", resp=resp, item=item, zone=zone,
+                               copy=copy, batch=batch, before=before,
+                               after=review_log.snapshot(db, resp, item, zone, copy),
+                               user_id=getattr(user, "id", None), reading_error=body.reading_error)
         db.commit()
     except refine.RefineError as e:
         db.rollback()
         raise HTTPException(422, str(e))
     return _after_refine(db, batch, copy,
-                         {"uncertain": out["uncertain"], "reason": out["reason"]})
+                         {"uncertain": out["uncertain"], "reason": out["reason"],
+                          "reading_flag": _reading_flag(ev)})
 
 
 class RefinePointsIn(BaseModel):
@@ -2063,6 +2084,7 @@ def review_overview(batch_id: str, db: Session = Depends(get_db), wave: int | No
     out = refine.batch_overview(db, b, wave)
     out["remaining_ocr"] = sum(pending_ocr_units(db, b.assessment_id).values())
     out["status"] = b.status
+    out["reading_errors"] = review_log.batch_reading_errors(db, b.id)
     return out
 
 
@@ -2197,13 +2219,14 @@ def review_answer(response_id: str, body: RefineAnswerIn,
     db.expire_all()
     resp, item, copy, batch = _review_response(db, response_id)
     zone = db.get(ResponseZone, resp.zone_id)
-    review_log.record(db, stage="pre_correction", action="answer", resp=resp, item=item, zone=zone,
-                      copy=copy, batch=batch, before=before,
-                      after=review_log.snapshot(db, resp, item, zone, copy),
-                      user_id=getattr(user, "id", None))
+    ev = review_log.record(db, stage="pre_correction", action="answer", resp=resp, item=item,
+                           zone=zone, copy=copy, batch=batch, before=before,
+                           after=review_log.snapshot(db, resp, item, zone, copy),
+                           user_id=getattr(user, "id", None), reading_error=body.reading_error)
     db.commit()
     return {"uncertain": False, "reason": "teacher_ocr", "stale": False, "rebuilding": False,
-            "error": None, "overlay_printed": False,
+            "error": None, "overlay_printed": False, "reading_flag": _reading_flag(ev),
+            "reading_errors": review_log.batch_reading_errors(db, batch.id),
             "copy": _review_copy_view(db, copy, batch),
             "remaining_ocr": sum(pending_ocr_units(db, copy.assessment_id).values())}
 

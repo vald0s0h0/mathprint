@@ -1364,6 +1364,13 @@ class ReviewEvent(Base):
     sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_type: Mapped[str | None] = mapped_column(String, nullable=True)
     category: Mapped[str] = mapped_column(String, default="")         # ocr | cv_boxes | cv_matching | cv_drawing | grading
+    # Signalement : le professeur dit que la machine a MAL LU la copie (et non qu'il
+    # change d'avis sur la note). `false_positive` : la lecture fautive était sûre
+    # d'elle (confiance >= seuil d'acceptation automatique) et n'était pas en revue.
+    reading_error: Mapped[bool] = mapped_column(Boolean, default=False)
+    false_positive: Mapped[bool] = mapped_column(Boolean, default=False)
+    prior_provider: Mapped[str | None] = mapped_column(String, nullable=True)
+    prior_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     before_json: Mapped[dict] = mapped_column(JSON, default=dict)
     after_json: Mapped[dict] = mapped_column(JSON, default=dict)
     context_json: Mapped[dict] = mapped_column(JSON, default=dict)

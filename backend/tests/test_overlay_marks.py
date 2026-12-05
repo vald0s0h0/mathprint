@@ -156,7 +156,8 @@ def _page(zones: list[dict]) -> dict:
 
 
 def _marks(**kw):
-    m = {"edge_x": 160, "edge": [], "circles": [], "strikes": [], "fills": [], "links": []}
+    m = {"edge_x": 160, "edge": [], "circles": [], "strikes": [], "fills": [], "links": [],
+         "loops": [], "crosses": [], "link_crosses": [], "hand": []}
     m.update(kw)
     return m
 
@@ -235,10 +236,10 @@ def test_marks_sit_on_the_card_right_border_aligned_with_the_answer_line():
     m = pipeline._zone_marks(db, item, zone, _decision(resp, 1, 1))
     assert abs(m["edge_x"] - 240) < 0.5                 # bord droit du cadre (x + w)
     assert m["edge"] == [{"y": 420 + 5.7 / 2, "ok": True}]
-    assert not (m["circles"] or m["strikes"] or m["fills"] or m["links"])  # tout juste : rien d'autre
+    assert not (m["loops"] or m["strikes"] or m["crosses"] or m["links"])  # tout juste : rien d'autre
 
 
-def test_qcm_single_wrong_circles_only_the_right_answer():
+def test_qcm_single_wrong_strikes_the_choice_and_circles_and_crosses_the_right_one():
     from app.services import pipeline
 
     db, copy, page = _overlay_db()
@@ -248,13 +249,14 @@ def test_qcm_single_wrong_circles_only_the_right_answer():
                                selected_choices=[0])
     m = pipeline._zone_marks(db, item, zone, _decision(resp, 0, 1))
     assert [e["ok"] for e in m["edge"]] == [False]
-    # case + libellé de la bonne réponse (index 1) entourés, rien de barré
-    assert m["circles"] == [{"x_pt": 110, "y_pt": 419, "w_pt": 30 + 10, "h_pt": 8}]
-    assert [b["index"] for b in m["fills"]] == [1]       # et sa case remplie
-    assert m["strikes"] == []
+    # case + libellé de la bonne réponse (index 1) entourés, sa case cochée d'une croix
+    assert m["loops"] == [{"x_pt": 110, "y_pt": 419, "w_pt": 30 + 10, "h_pt": 8}]
+    assert [round(c["x_pt"]) for c in m["crosses"]] == [110]
+    # le choix faux de l'élève (index 0), case + libellé, barré
+    assert m["strikes"] == [{"x_pt": 60, "y_pt": 419, "w_pt": 40, "h_pt": 8}]
 
 
-def test_qcm_multiple_wrong_strikes_wrong_choices_and_circles_all_right_ones():
+def test_qcm_multiple_strikes_wrong_choices_and_circles_only_the_missed_right_ones():
     from app.services import pipeline
 
     db, copy, page = _overlay_db()
@@ -264,12 +266,13 @@ def test_qcm_multiple_wrong_strikes_wrong_choices_and_circles_all_right_ones():
                                {"boxes": _qcm_boxes(4)}, selected_choices=[0, 1])
     m = pipeline._zone_marks(db, item, zone, _decision(resp, 0.5, 1))
     assert [e["ok"] for e in m["edge"]] == [False]       # partiel = pas juste
-    assert [round(r["x_pt"]) for r in m["circles"]] == [60, 160]
-    assert [b["index"] for b in m["fills"]] == [0, 2]
+    # 0 coché et juste : rien ; 2 oublié : entouré + croix ; 1 coché à tort : barré
+    assert [round(r["x_pt"]) for r in m["loops"]] == [160]
+    assert [round(r["x_pt"]) for r in m["crosses"]] == [160]
     assert [round(r["x_pt"]) for r in m["strikes"]] == [110]
 
 
-def test_grid_marks_each_row_and_fills_the_right_box_on_wrong_rows():
+def test_grid_marks_each_row_strikes_the_wrong_box_and_circles_the_right_one():
     from app.services import pipeline
 
     db, copy, page = _overlay_db()
@@ -282,7 +285,9 @@ def test_grid_marks_each_row_and_fills_the_right_box_on_wrong_rows():
                                selected_choices=[1, 1])
     m = pipeline._zone_marks(db, item, zone, _decision(resp, 1, 2))
     assert [(round(e["y"], 1), e["ok"]) for e in m["edge"]] == [(424.5, True), (409.5, False)]
-    assert [(b["row"], b["col"]) for b in m["fills"]] == [(1, 0)]
+    assert [(round(b["x_pt"]), round(b["y_pt"])) for b in m["loops"]] == [(150, 405)]
+    assert [(round(b["x_pt"]), round(b["y_pt"])) for b in m["crosses"]] == [(150, 405)]
+    assert [(round(b["x_pt"]), round(b["y_pt"])) for b in m["strikes"]] == [(170, 405)]
 
 
 def test_matching_marks_follow_the_right_column_and_dash_only_wrong_links():
@@ -300,6 +305,8 @@ def test_matching_marks_follow_the_right_column_and_dash_only_wrong_links():
     # de haut en bas sur la colonne de droite : R0 (attendu L1) faux, R1 (L0) juste, R2 (L2) faux
     assert [(round(e["y"]), e["ok"]) for e in m["edge"]] == [(433, False), (418, True), (403, False)]
     assert len(m["links"]) == 2                           # seulement les liaisons fausses
+    # une croix au milieu de chaque trait faux de l'élève (L1-R2, L2-R0)
+    assert len(m["link_crosses"]) == 2
 
 
 def test_horizontal_matching_marks_sit_beside_each_bottom_point():
@@ -454,7 +461,10 @@ def test_table_fill_one_mark_per_row_without_per_cell_marks():
     db.flush()
     m = pipeline._zone_marks(db, item, zone, _decision(resp, 3, 4))
     assert [e["ok"] for e in m["edge"]] == [True, False]
-    assert not (m["circles"] or m["fills"])
+    assert not (m["loops"] or m["crosses"])
+    # la case fausse (9 au lieu de 4) : barrée, et la bonne valeur écrite à côté
+    assert len(m["strikes"]) == 1
+    assert [h["text"] for h in m["hand"]] == ["4"] and m["hand"][0]["fs"] > 0
 
 
 class _FakeCanvas:
@@ -476,6 +486,23 @@ class _FakeCanvas:
         self.round_rects.append((x, y, w, h))
     def line(self, x1, y1, x2, y2):
         self.lines.append((x1, y1, x2, y2, self.lw))
+    # traits au stylo : un polygone plein par geste
+    def beginPath(self):
+        return _FakePath()
+    def drawPath(self, path, fill=0, stroke=1):
+        self.pen.append(path)
+
+    @property
+    def pen(self):
+        self.__dict__.setdefault("_pen", [])
+        return self.__dict__["_pen"]
+
+
+class _FakePath:
+    def __init__(self): self.pts = []
+    def moveTo(self, x, y): self.pts.append((x, y))
+    def lineTo(self, x, y): self.pts.append((x, y))
+    def close(self): pass
 
 
 def test_check_is_thin_and_cross_is_thick_centered_on_the_border():
@@ -491,16 +518,25 @@ def test_check_is_thin_and_cross_is_thick_centered_on_the_border():
     assert min(xs) < 200 < max(xs)                    # à cheval sur le cadre
 
 
-def test_circle_strike_fill_and_dashed_link_are_drawn():
+def test_strike_loop_cross_and_dashed_link_are_pen_strokes():
     fc = _FakeCanvas()
     pdfgen._draw_zone_marks(fc, {"marks": _marks(
-        circles=[{"x_pt": 60, "y_pt": 410, "w_pt": 40, "h_pt": 8}],
+        loops=[{"x_pt": 60, "y_pt": 410, "w_pt": 40, "h_pt": 8}],
         strikes=[{"x_pt": 60, "y_pt": 425, "w_pt": 40, "h_pt": 8}],
-        fills=[{"x_pt": 100, "y_pt": 405, "w_pt": 6, "h_pt": 6}],
-        links=[{"x1": 50, "y1": 420, "x2": 140, "y2": 410}])}, pdfgen.black)
-    assert len(fc.round_rects) == 1                    # bonne réponse entourée
-    assert fc.rects == [(100, 405, 6, 6, 1)]           # bonne case remplie
-    assert len(fc.lines) == 2                          # rature + liaison pointillée
+        crosses=[{"x_pt": 100, "y_pt": 405, "w_pt": 6, "h_pt": 6}],
+        link_crosses=[{"x": 95, "y": 415}])}, pdfgen.black)
+    # une boucle, une oblique, deux croix de deux traits : six gestes au stylo
+    assert len(fc.pen) == 6
+    assert not (fc.rects or fc.round_rects)            # plus de case remplie ni de cadre
+    loop = fc.pen[1].pts                                # la boucle contient la réponse entourée
+    xs, ys = [p[0] for p in loop], [p[1] for p in loop]
+    assert min(xs) < 60 and max(xs) > 100 and min(ys) < 410 and max(ys) > 418
+    strike = fc.pen[0].pts                              # l'oblique monte de gauche à droite
+    n = len(strike) // 2
+    assert strike[0][0] < 60 and strike[n - 1][0] > 100 and strike[n - 1][1] > strike[0][1] + 4
+    pdfgen._draw_zone_marks(fc, {"marks": _marks(links=[{"x1": 50, "y1": 420, "x2": 140, "y2": 410}])},
+                            pdfgen.black)
+    assert len(fc.pen) > 10                            # liaison attendue : des tirets
 
 
 def test_render_copy_review_smoke_no_background():
@@ -571,3 +607,61 @@ def test_group_microcorrection_never_repeats_the_same_sentence():
     msg = "Oui : tan A = 7/10 = 0,7, valeur de la tangente de 35°."
     assert microcorrection.group_text([msg, msg]) == msg
     assert microcorrection.group_text([msg, "  " + msg.replace(" ", "  ")]) == msg
+
+
+def test_blank_table_cell_gets_the_expected_answer_written_by_hand():
+    """Case laissée VIDE : la réponse attendue y est écrite (police manuscrite,
+    encre de correction), centrée ; une case fausse est barrée et sa correction
+    écrite à côté."""
+    from app.services import pipeline
+    from app.models import OcrAttempt
+
+    db, copy, page = _overlay_db()
+    cell = lambda c: {"x_pt": 60 + 40 * c, "y_pt": 420, "w_pt": 30, "h_pt": 12}
+    meta = {"cells": [[cell(0), cell(1), cell(2)]]}
+    cells = [[{"type": "integer", "value": 5}, {"type": "rational", "value": [3, 4]},
+              {"type": "decimal", "value": 2.5}]]
+    grading = {"comparator": "table_cells", "max_score": 3, "cells": cells}
+    item, zone, resp = _answer(db, copy, page, "table_fill",
+                               {"type": "table", "cells": cells}, grading, meta)
+    db.add(OcrAttempt(zone_id=zone.id, provider="mathpix", confidence=0.99,
+                      raw_json={"cells": ["6", "", ""]}))
+    db.flush()
+    m = pipeline._zone_marks(db, item, zone, _decision(resp, 0, 3))
+    blanks = [(h["x_pt"], h["text"]) for h in m["hand"] if "fs" not in h]
+    assert blanks == [(100, "3/4"), (140, "2,5")]
+    assert [h["text"] for h in m["hand"] if "fs" in h] == ["5"]
+    assert len(m["strikes"]) == 1
+
+
+def test_blank_cell_of_an_interchangeable_group_gets_an_answer_not_given_yet():
+    from app.services import pipeline
+    flat = [[{"type": "integer", "value": 2}, {"type": "integer", "value": 3}]]
+    policy = {"comparator": "table_cells", "cells": flat, "unordered": True}
+    # l'élève a écrit 2 dans la 2e case : la 1re, vide, reçoit 3 (et non 2)
+    assert pipeline._blank_answers(policy, ["", "2"], [0.0, 1.0]) == {0: "3"}
+
+
+def test_hand_answer_is_drawn_in_the_handwriting_font():
+    calls = []
+
+    class Canvas(_FakeCanvas):
+        def setFont(self, name, size): calls.append(("font", name, size))
+        def drawCentredString(self, x, y, text): calls.append(("text", x, text))
+        def drawString(self, *a): pass
+
+    pdfgen._draw_zone_marks(Canvas(), {"marks": _marks(
+        hand=[{"x_pt": 100, "y_pt": 420, "w_pt": 30, "h_pt": 12, "text": "3/4"}])}, pdfgen.black)
+    assert ("text", 115.0, "3/4") in calls
+    assert any(c[0] == "font" and c[1] == pdfgen.HAND_FONT for c in calls)
+
+
+def test_grid_double_check_is_wrong_and_both_boxes_show_on_the_skeleton():
+    from app.services import grading
+    policy = {"comparator": "grid", "max_score": 2, "cols": ["V", "F"],
+              "rows": [{"label": "a", "correct": 0}, {"label": "b", "correct": 1}]}
+    v = grading.grade({}, policy, "", 1.0, [[0, 1], 1])
+    assert v["score"] == 1.0
+    assert grading.grid_rows_ok(policy, [[0, 1], 1]) == [False, True]
+    assert grading.grid_checked([0, 1], 1) and not grading.grid_checked(-1, 0)
+    assert grading.grid_value([1]) == 1 and grading.grid_value([]) == -1

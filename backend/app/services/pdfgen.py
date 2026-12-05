@@ -3971,6 +3971,174 @@ def _edge_mark(c: canvas.Canvas, xc: float, yc: float, ok: bool,
     c.restoreState()
 
 
+HAND_ANSWER_PAD = 1.2 * mm
+# Corps d'une réponse écrite par le professeur dans une case vide : un peu plus petit
+# qu'une écriture d'élève, pour ne pas dominer la page.
+HAND_ANSWER_FS = HAND_FS * 0.85
+
+
+# ---------------------------------------------------------------- gestes au stylo
+# L'overlay imite le stylo du professeur : un trait est un polygone plein dont
+# l'épaisseur varie (attaque, plein, levée), à peine courbé. Tout est DÉTERMINISTE
+# (graine tirée de la position) : une copie réimprimée porte exactement les mêmes traits.
+
+PEN_LW = 1.15                    # plein d'un trait de correction
+STRIKE_LW = 1.35                 # oblique qui barre une réponse fausse
+LOOP_LW = 1.05                   # boucle qui entoure la réponse attendue
+LOOP_SMALL = (40.0, 16.0)        # au-delà (largeur ou hauteur), boucle souple et non ellipse
+STRIKE_MIN = (12.0, 13.0)        # une oblique reste un geste franc, même sur un seul chiffre
+CROSS_MIN = 7.0                  # croix lisible même dans une case de 2 mm
+
+
+def _seed(*vals: float) -> int:
+    return int(sum(round(v * 7.0) * (k + 3) for k, v in enumerate(vals))) & 0xFFFF
+
+
+def _rand(seed: int):
+    import random
+    return random.Random(seed)
+
+
+def _pen_path(c: canvas.Canvas, pts: list, w: float, start: float = 0.12, end: float = 0.22,
+              floor: float = 0.35) -> None:
+    import math
+    if len(pts) < 2:
+        return
+    seg = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    total = sum(seg) or 1.0
+    acc, ts = 0.0, [0.0]
+    for d in seg:
+        acc += d
+        ts.append(acc / total)
+    left, right = [], []
+    for i, (x, y) in enumerate(pts):
+        a, b = pts[max(0, i - 1)], pts[min(len(pts) - 1, i + 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / n, dx / n
+        k = min(1.0, ts[i] / start, (1 - ts[i]) / end)
+        half = w * (floor + (1 - floor) * max(0.0, k) ** 0.7) / 2
+        left.append((x + nx * half, y + ny * half))
+        right.append((x - nx * half, y - ny * half))
+    p = c.beginPath()
+    p.moveTo(*left[0])
+    for q in left[1:] + right[::-1]:
+        p.lineTo(*q)
+    p.close()
+    c.drawPath(p, fill=1, stroke=0)
+
+
+def _pen_line(c: canvas.Canvas, x0, y0, x1, y1, w: float, bow: float, seed: int) -> None:
+    """Trait droit tiré à la main : très légère courbure, attaque appuyée, fin effilée."""
+    import math
+    L = math.hypot(x1 - x0, y1 - y0) or 1.0
+    nx, ny = -(y1 - y0) / L, (x1 - x0) / L
+    b = bow * (0.6 + 0.8 * _rand(seed).random())
+    mx, my = (x0 + x1) / 2 + nx * b, (y0 + y1) / 2 + ny * b
+    pts = [((1 - t) ** 2 * x0 + 2 * (1 - t) * t * mx + t * t * x1,
+            (1 - t) ** 2 * y0 + 2 * (1 - t) * t * my + t * t * y1)
+           for t in (i / 24 for i in range(25))]
+    _pen_path(c, pts, w, start=0.08, end=0.3)
+
+
+def _draw_strike(c: canvas.Canvas, r: dict) -> None:
+    """Barrer : UNE oblique, du bas gauche au haut droit, qui dépasse un peu."""
+    x, y, w, h = r["x_pt"], r["y_pt"], r["w_pt"], r["h_pt"]
+    if w < STRIKE_MIN[0]:
+        x, w = x - (STRIKE_MIN[0] - w) / 2, STRIKE_MIN[0]
+    if h < STRIKE_MIN[1]:
+        y, h = y - (STRIKE_MIN[1] - h) / 2, STRIKE_MIN[1]
+    if w > 1.6 * h:
+        # réponse large : l'oblique reste dans la bande médiane, elle traverse CHAQUE
+        # caractère au lieu de frôler le premier par en bas et le dernier par en haut
+        y, h = y + 0.1 * h, 0.8 * h
+        _pen_line(c, x - 2.5, y, x + w + 2.5, y + h, STRIKE_LW, 1.2, _seed(x, y, w))
+        return
+    _pen_line(c, x - 2.5, y - 1.5, x + w + 2.5, y + h + 1.5, STRIKE_LW, 1.4, _seed(x, y, w))
+
+
+def _draw_loop(c: canvas.Canvas, r: dict) -> None:
+    """Entourer : boucle au stylo qui se referme en chevauchant son départ. Ellipse
+    autour d'une réponse courte ; boucle souple, qui épouse le texte, au-delà."""
+    import math
+    x, y, w, h = r["x_pt"], r["y_pt"], r["w_pt"], r["h_pt"]
+    small = w <= LOOP_SMALL[0] and h <= LOOP_SMALL[1]
+    shape = 2.0 if small else 4.0
+    rnd = _rand(_seed(x, y, w, h))
+    k = 2 ** (1 / shape)
+    pad_x, pad_y = 4.6, 3.6
+    a = w / 2 * k + pad_x
+    if small:
+        a = w / 2 * min(k, 1.0 + 3.2 * h / max(w, 1.0)) + pad_x + 1.5
+    b = h / 2 * k + pad_y
+    cx, cy = x + w / 2, y + h / 2
+    ph1, ph2 = rnd.uniform(0, 6.28), rnd.uniform(0, 6.28)
+    th0 = math.radians(150 + rnd.uniform(-15, 15))
+    tilt = math.radians(-2.5)
+    pts = []
+    for i in range(141):
+        t = i / 140
+        th = th0 + 2 * math.pi * 1.08 * t
+        cs, sn = math.cos(th), math.sin(th)
+        ex = math.copysign(abs(cs) ** (2 / shape), cs)
+        ey = math.copysign(abs(sn) ** (2 / shape), sn)
+        rr = (1 + 0.035 * math.sin(2 * th + ph1) + 0.0175 * math.sin(3 * th + ph2)) * (1.07 - 0.07 * t)
+        px, py = a * ex * rr, b * ey * rr
+        pts.append((cx + px * math.cos(tilt) - py * math.sin(tilt),
+                    cy + px * math.sin(tilt) + py * math.cos(tilt)))
+    _pen_path(c, pts, LOOP_LW, start=0.06, end=0.14)
+
+
+def _draw_cross(c: canvas.Canvas, r: dict) -> None:
+    """Croix au stylo dans une case (la réponse attendue, cochée comme il fallait)."""
+    s = max(CROSS_MIN, min(r["w_pt"], r["h_pt"]))
+    cx, cy = r["x_pt"] + r["w_pt"] / 2, r["y_pt"] + r["h_pt"] / 2
+    seed = _seed(cx, cy)
+    rnd = _rand(seed)
+    j = lambda: rnd.uniform(-0.3, 0.3)  # noqa: E731
+    h = s / 2
+    _pen_line(c, cx - h + j(), cy + h + j(), cx + h + j(), cy - h + j(), PEN_LW, 0.5, seed)
+    _pen_line(c, cx - h + j(), cy - h + j(), cx + h + j(), cy + h + j(), PEN_LW, 0.5, seed + 1)
+
+
+def _draw_hand_dashes(c: canvas.Canvas, x0, y0, x1, y1) -> None:
+    """Liaison attendue : pointillés tracés au stylo."""
+    import math
+    L = math.hypot(x1 - x0, y1 - y0)
+    if L <= 0:
+        return
+    ux, uy = (x1 - x0) / L, (y1 - y0) / L
+    pos = 0.0
+    while pos < L:
+        e = min(L, pos + 4.5)
+        _pen_path(c, [(x0 + ux * pos, y0 + uy * pos), (x0 + ux * e, y0 + uy * e)], 1.2, 0.2, 0.3, 0.55)
+        pos = e + 2.4
+
+
+def _draw_hand_answer(c: canvas.Canvas, h: dict) -> None:
+    """Réponse attendue écrite À LA MAIN (Patrick Hand, couleur courante = encre de
+    correction) dans une case que l'élève a laissée vide : centrée, au corps d'une
+    écriture d'élève, réduite seulement si la case est trop étroite."""
+    text = _hand_safe(str(h.get("text") or ""))
+    if not text.strip():
+        return
+    if h.get("fs"):                       # place calculée sur le scan (overlay_layout.place_text)
+        c.setFont(HAND_FONT, float(h["fs"]))
+        c.drawString(float(h["x_pt"]), float(h["y_pt"]), text)
+        return
+    w, hgt = float(h["w_pt"]), float(h["h_pt"])
+    fs = HAND_ANSWER_FS
+    width = pdfmetrics.stringWidth(text, HAND_FONT, fs)
+    room = max(4.0, w - 2 * HAND_ANSWER_PAD)
+    if width > room:
+        fs *= room / width
+    cap = ((getattr(_HAND_FACE, "capHeight", 0) or 661) / 1000) * fs
+    fs = min(fs, max(4.0, (hgt - 2) / max(cap / fs, 1e-6)))
+    cap = ((getattr(_HAND_FACE, "capHeight", 0) or 661) / 1000) * fs
+    c.setFont(HAND_FONT, fs)
+    c.drawCentredString(float(h["x_pt"]) + w / 2, float(h["y_pt"]) + (hgt - cap) / 2, text)
+
+
 def _draw_zone_marks(c: canvas.Canvas, z: dict, col):
     """Marques d'une réponse selon `z["marks"]` (services.pipeline._zone_marks) :
     marques de ligne sur le bord droit de la carte, bonnes réponses QCM
@@ -3988,17 +4156,19 @@ def _draw_zone_marks(c: canvas.Canvas, z: dict, col):
         c.roundRect(r["x_pt"] - CIRCLE_PAD, r["y_pt"] - CIRCLE_PAD,
                     r["w_pt"] + 2 * CIRCLE_PAD, r["h_pt"] + 2 * CIRCLE_PAD,
                     CIRCLE_RADIUS, stroke=1, fill=0)
-    c.setLineWidth(1.2)
-    for r in marks.get("strikes", []):
-        ym = r["y_pt"] + r["h_pt"] / 2
-        c.line(r["x_pt"] - 0.6 * mm, ym, r["x_pt"] + r["w_pt"] + 0.6 * mm, ym)
     for b in marks.get("fills", []):
         c.rect(b["x_pt"], b["y_pt"], b["w_pt"], b["h_pt"], stroke=1, fill=1)
-    c.setLineWidth(1.0)
-    c.setDash(2.2, 1.8)
+    # gestes au stylo : barrer le faux, entourer et cocher l'attendu
+    for r in marks.get("strikes", []):
+        _draw_strike(c, r)
+    for r in marks.get("loops", []):
+        _draw_loop(c, r)
+    for r in marks.get("crosses", []):
+        _draw_cross(c, r)
+    for p in marks.get("link_crosses", []):
+        _draw_cross(c, {"x_pt": p["x"] - 4, "y_pt": p["y"] - 4, "w_pt": 8, "h_pt": 8})
     for ln in marks.get("links", []):
-        c.line(ln["x1"], ln["y1"], ln["x2"], ln["y2"])
-    c.setDash()
+        _draw_hand_dashes(c, ln["x1"], ln["y1"], ln["x2"], ln["y2"])
     # Primitives vectorielles ciblées : seules les parties erronées sont
     # fournies par l'appelant, sans redessiner les côtés déjà corrects.
     c.setLineWidth(1.2)
@@ -4007,6 +4177,8 @@ def _draw_zone_marks(c: canvas.Canvas, z: dict, col):
     for label in marks.get("labels", []):
         c.setFont("Helvetica-Bold", 7)
         c.drawString(label["x"], label["y"], _pdf_safe(label["text"]))
+    for h in marks.get("hand", []):
+        _draw_hand_answer(c, h)
     edge_x = marks.get("edge_x")
     if edge_x is not None:
         for e in marks.get("edge", []):
